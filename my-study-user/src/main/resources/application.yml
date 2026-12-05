@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: ms-user                       # 服务名：注册到 Nacos 的名字，别的服务按这个名字找到我
+
+  autoconfigure:
+    # 排除 Boot 默认的数据源自动配置。它只认 spring.datasource.*，不认识下面的 mysql.master.*，
+    # 但只要 classpath 有 JDBC 驱动就会注册一个叫 dataSource 的空连接池，和 common 里自定义的 dataSource 重名冲突。
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:10.244.0.1:8848}   # Nacos 注册中心地址（环境变量 NACOS_ADDR 可覆盖）
+        namespace: ${NACOS_NAMESPACE:dev}            # 命名空间：dev / prod 隔离，不同环境的服务互相看不见
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:biaoge666}
+
+  datasource:
+    # 读取自定义 mysql.master.* 配置，由 common 的 DataSourceConfig 组装成 HikariCP 数据源
+    # （spring.datasource.* 不直接写，方便以后加从库/多数据源）
+
+server:
+  port: 8081
+
+# 数据库配置
+mysql:
+  master:
+    address: ${MYSQL_ADDR:10.244.0.1}       # 数据库服务器地址
+    port: 3306                              # 数据库端口号
+    username: ${MYSQL_USER:root}            # 连接用户名
+    password: ${MYSQL_PASSWORD:biaoge666}   # 连接密码
+    database: ${MYSQL_DATABASE:test}         # 学习专用表建在 test 库，不碰 ledger 等业务库
+
+    timeout: 5s                    # 连接超时时间（MySQL 驱动支持）
+    readTimeout: 5s                # 读操作超时时间（MySQL 驱动支持）
+    writeTimeout: 5s               # 写操作超时时间（MySQL 驱动支持）
+
+    maxIdleConns: 10               # 连接池中最大空闲连接数
+    maxOpenConns: 100              # 连接池中最大打开连接数
+    connMaxLifetime: 1h            # 连接最大生命周期，超过该时间连接会被关闭重建
+    connMaxIdleTime: 10m           # 连接最大空闲时间，超过该时间连接会被关闭重建
+
+# MyBatis-Plus
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true     # 数据库下划线列名 user_name 自动映射到 Java 驼峰属性 userName
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 控制台打印执行的 SQL（学习用，生产去掉）
+  global-config:
+    db-config:
+      logic-delete-field: deleted          # 逻辑删除字段名
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# JWT（登录成功后签发 token；网关用同一个密钥校验）
+jwt:
+  secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}   # 至少 32 字节（HS256 要求）
+  expire-minutes: 120                     # token 有效期（分钟）
+
+# Swagger / OpenAPI 文档
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method     # 接口按请求方式分组排序
+    tags-sorter: alpha            # 标签按字母排序
+
+logging:
+  level:
+    com.ledger.mystudy: debug     # 打印自己代码的 debug 日志，方便学习时看调用过程

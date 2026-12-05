@@ -1,4 +1,4 @@
-package com.ledger.mystudy.config;
+package com.ledger.mystudy.common;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;

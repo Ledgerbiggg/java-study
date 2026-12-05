@@ -1,4 +1,4 @@
-package com.ledger.mystudy.controller;
+package com.ledger.mystudy.user.controller;
 
 import com.ledger.mystudy.common.BusinessException;
 import com.ledger.mystudy.common.Result;
