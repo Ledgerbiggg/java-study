@@ -23,7 +23,7 @@ spring:
             - id: user-service
               uri: lb://ms-user    # lb:// 表示负载均衡：去 Nacos 查 ms-user 的所有实例，挑一个转发
               predicates:
-                - Path=/api/user/**,/api/auth/**   # 匹配这些路径的请求走这条路由
+                - Path=/api/user/**,/api/auth/**,/api/demo/**   # 匹配这些路径的请求走这条路由
               filters:
                 - StripPrefix=1     # 去掉第一段 /api：/api/auth/login -> /auth/login（user 服务里没有 /api 前缀）
 
@@ -61,6 +61,7 @@ gateway:
       - /api/auth/login      # 登录
       - /api/auth/register   # 注册
     pathPrefixes:
+      - /api/demo           # 知识点演示接口，不需要登录
       - /doc.html            # 接口文档相关
       - /v3/api-docs
       - /swagger-ui

@@ -21,10 +21,18 @@ my-study/
 │       ├── MysqlProperties.java    # mysql.master.* 配置映射
 │       ├── JwtConfig / JwtProperties / JwtUtil   # JWT 签发与解析
 │       ├── OpenApiConfig.java      # Swagger 文档信息
-│       ├── StartupInfoLogger.java  # 启动完成后打印服务 / Swagger 地址
-│       └── CommonAutoConfiguration.java          # 公共模块的自动装配入口
+│       ├── StartupInfoLogger.java  # 启动完成后打印服务 / Swagger 地址（ApplicationListener 写法）
+│       ├── CommonAutoConfiguration.java          # 公共模块的自动装配入口
+│       ├── web/LoggingFilter.java  # 【知识点】过滤器：统计每个请求耗时
+│       └── aop/ServiceLogAspect.java            # 【知识点】AOP 切面：环绕 service 方法打日志（带密码脱敏）
 │   └── resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ├── my-study-user/     (8081, ms-user)    # 用户服务：注册 / 登录 / 签发 JWT / 查用户
+│   ├── web/LoggingInterceptor.java       # 【知识点】拦截器
+│   ├── config/WebMvcConfig.java          # 【知识点】注册拦截器 / 定制 MVC
+│   ├── config/AppProperties.java         # 【知识点】@ConfigurationProperties 读配置
+│   ├── config/BeanLifecycleConfig.java   # 【知识点】Bean 生命周期 / 作用域
+│   ├── config/AsyncConfig.java           # 【知识点】线程池 / @Async / @Scheduled
+│   └── demo/                             # 【知识点】演示接口 + 事件监听 / 定时任务 / 异步
 ├── my-study-order/    (8082, ms-order)   # 订单服务：下单 / 查订单，通过 Feign 调 user
 │   ├── mapper/OrderMapper.java          # 注解写法 + XML 写法都在这个接口里
 │   ├── resources/mapper/OrderMapper.xml # 手写 SQL：动态条件 / foreach / 聚合 / 分页
@@ -165,6 +173,23 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 
 > `search` / `page` / `stats` / `pay` 的 `userId` 一律取自网关传来的 `X-User-Id`，前端传不了别人的 id，所以普通用户只能查到、操作自己的订单。真实系统里"管理员看全部订单"应另做 `/admin` 接口并校验角色。
 
+#### 知识点演示接口（不需要登录）
+
+这些不是业务功能，是为了"能动手试"准备的。调一下看返回值，再看 user 服务的控制台日志。
+
+| 接口 | 看什么 |
+|---|---|
+| `GET /api/demo/order` | **过滤器和拦截器的执行顺序**。日志依次是 `[Filter] 进来` → `[Interceptor] preHandle` → `[Controller]` → `[Interceptor] postHandle` → `[Interceptor] afterCompletion` → `[Filter] 出去` |
+| `GET /api/demo/config` | **三种读取配置的方式**：`@Value`、`@ConfigurationProperties`、`Environment` |
+| `GET /api/demo/scope` | **Bean 作用域**。多刷几次：singleton 的计数一直累加，request 对象的 id 每次都不同 |
+| `GET /api/demo/async` | **异步**。接口立刻返回，任务在后台线程池里跑。日志里 Controller 在 `http-nio-*` 线程，任务在 `ms-user-*` 线程 |
+| `GET /api/demo/async-wait` | **异步并等待结果**：`future.get()` 阻塞 2 秒后返回 |
+| `GET /api/demo/users/abc` | **参数类型不对** → 全局异常处理返回 400 |
+| `GET /api/demo/error/business` | **业务异常**：`code=4001`，消息可以直接给前端看 |
+| `GET /api/demo/error/boom` | **未知异常**：前端只看到"系统繁忙"，堆栈只在日志里 |
+
+**AOP**：调 `POST /auth/login`，日志里会出现 `[AOP] 调用 UserServiceImpl.login(..) args=[LoginRequest[password=******]]`，业务方法本身一行没改。
+
 **服务间调用**：`client/UserClient.java` 是一个带 `@FeignClient(name = "ms-user", path = "/user")` 的接口，调用时 Feign 在背后发 HTTP 请求：`ms-user` 这个名字 → 去 Nacos 查到实际地址 → `GET /user/{id}`。
 
 启动日志里能看到真实请求：
@@ -257,6 +282,297 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 | 鉴权 | 网关的 `AuthorizeFilter` 里鉴权逻辑整个被注释掉，等于所有接口裸奔；而且网关自己连数据库查权限 | 网关 `AuthGlobalFilter` 统一验 JWT，网关不连数据库 |
 | 配置 | 写死 | 环境变量可覆盖（`NACOS_ADDR`、`MYSQL_ADDR`、`JWT_SECRET` 等） |
 
+## 知识点（Java / Spring 基础回顾）
+
+按"一个请求从进来到出去"的顺序排。每节都写了代码在哪个文件，配合上一节的演示接口看。
+
+### 一个请求的完整路径
+
+```
+浏览器
+  │
+  ▼
+Tomcat（Servlet 容器）
+  │
+  ▼
+① Filter（过滤器）              common/web/LoggingFilter
+  ▼
+DispatcherServlet（Spring MVC 的入口，一个 Servlet）
+  │
+  ▼
+② Interceptor.preHandle        user/web/LoggingInterceptor
+  ▼
+③ 参数解析 + 校验 @Valid
+  ▼
+④ Controller                   接口方法
+  ▼
+⑤ AOP 环绕                     common/aop/ServiceLogAspect
+  ▼
+⑥ Service（@Transactional 在这里生效）
+  ▼
+⑦ Mapper → SQL → MySQL
+  ▼
+原路返回：⑥ → ⑤ → ④ → ② Interceptor.postHandle → 渲染 JSON
+        → ② Interceptor.afterCompletion → ① Filter → Tomcat → 浏览器
+```
+
+调 `GET /api/demo/order`，日志就是这个顺序：
+
+```
+[Filter] 进来: GET /demo/order
+[Interceptor] preHandle  -> GET /demo/order
+[Interceptor] 将交给: DemoController#order
+[Controller] /demo/order 执行
+[Interceptor] postHandle <- /demo/order
+[Interceptor] afterCompletion cost=49ms ex=无
+[Filter] 出去: GET /demo/order status=200 cost=68ms
+```
+
+### 1. 过滤器 Filter vs 拦截器 Interceptor
+
+| | Filter 过滤器 | Interceptor 拦截器 |
+|---|---|---|
+| 属于 | Servlet 规范，是 Java Web 自带的 | Spring MVC 自己的 |
+| 位置 | `DispatcherServlet` **之前** | `DispatcherServlet` **之后** |
+| 知不知道会交给哪个接口 | 不知道 | 知道（`preHandle` 的 `handler` 参数就是 `HandlerMethod`） |
+| 典型用途 | 编码、跨域、Spring Security、统计耗时 | 登录校验、权限、接口耗时 |
+| 怎么生效 | 加 `@Component`（或 `FilterRegistrationBean`） | **必须在 `WebMvcConfigurer.addInterceptors` 里注册** |
+
+代码：
+- `my-study-common/.../common/web/LoggingFilter.java`：继承 `OncePerRequestFilter`（保证一次请求只执行一次，转发 forward 不会重复）
+- `my-study-user/.../user/web/LoggingInterceptor.java`：实现 `HandlerInterceptor`，三个方法 `preHandle` / `postHandle` / `afterCompletion`
+- `my-study-user/.../user/config/WebMvcConfig.java`：注册拦截器，`addPathPatterns("/**")` + `excludePathPatterns(...)`
+
+拦截器的三个方法：
+
+| 方法 | 时机 | 能不能中断请求 |
+|---|---|---|
+| `preHandle` | Controller 之前 | 能，`return false` 就到此为止 |
+| `postHandle` | Controller 之后、渲染之前 | 不能（已经执行完了） |
+| `afterCompletion` | 整个请求结束 | 不能，适合清理资源。只要 `preHandle` 返回了 true 就一定会调 |
+
+拦截器"没反应"最常见的原因：写了类、加了 `@Component`，但忘了在 `WebMvcConfig` 里 `addInterceptor`。
+
+**`WebMvcConfigurer`**：想定制 Spring MVC（加拦截器、跨域、参数转换器、消息转换器）就实现这个接口，Boot 会把所有实现类合并。不要用 `WebMvcConfigurationSupport`，那个会完全接管配置，Jackson、静态资源等默认配置全部失效。
+
+网关里也有一个"拦截器"`FeignTokenRelayInterceptor`（order 模块），但那是 Feign 的 `RequestInterceptor`，拦截的是**发出去**的 HTTP 请求，和上面两个不是一回事。
+
+### 2. AOP 切面
+
+代码：`my-study-common/.../common/aop/ServiceLogAspect.java`
+
+把"每个方法都要做的事"（打日志、记耗时）抽出来写一处，业务方法一行不改。
+
+| 术语 | 意思 |
+|---|---|
+| 切点 Pointcut | 切在哪里。`execution(* com.ledger.mystudy..service..*ServiceImpl.*(..))` = 包名匹配 `..service..`、类名以 `ServiceImpl` 结尾、方法任意、参数任意 |
+| 通知 Advice | 什么时候干。`@Before` 前置 / `@After` 后置 / `@AfterReturning` 正常返回后 / `@AfterThrowing` 抛异常后 / `@Around` 环绕（最强，能自己决定要不要执行原方法） |
+| 切面 Aspect | 切点 + 通知，就是那个类 |
+
+`@Around` 的固定写法：返回 `Object`，参数 `ProceedingJoinPoint`，抛 `Throwable`，中间 `pjp.proceed()` 是"执行原方法"。
+
+- `@Transactional` 就是用 AOP 实现的：Spring 给 service 类生成一个代理对象，方法前后包上"开事务 / 提交 / 回滚"
+- 需要 `spring-boot-starter-aop` 依赖
+- 同一个类里 `this.methodA()` 调用 `@Transactional` / `@Async` 方法**不生效**，因为绕过了代理
+
+**打日志要脱敏**：切面最初直接打参数，日志里出现了 `LoginRequest[username=admin, password=123456]`，明文密码进了日志。日志会被采集归档，很多人能看。现在改成参数里有 `password` 就只打 `******`。
+
+### 3. 读取配置的三种方式
+
+代码：`my-study-user/.../user/config/AppProperties.java`，对应的 yml 在 `app:` 一节
+
+| 方式 | 写法 | 适合 |
+|---|---|---|
+| `@Value` | `@Value("${app.name:默认值}") private String name;` | 读单个值 |
+| `@ConfigurationProperties` | 一个类绑定一组配置，支持列表、嵌套对象 | 配置多的时候，**推荐** |
+| `Environment` | `env.getProperty("app.name")` | 编程式读取，少用 |
+
+调 `GET /api/demo/config` 能看到三种方式的结果一样。
+
+**坑**：record 写的配置类**不能加 `@Component`**。record 没有 setter，只能通过构造器绑定；加了 `@Component`，Spring 会把构造器参数当成"要注入的 Bean"去找，启动失败：
+```
+AppProperties is annotated with @ConstructorBinding but it is defined as a regular bean
+```
+正确做法：不加 `@Component`，在启动类上加 `@ConfigurationPropertiesScan("包名")`。
+
+`${NACOS_ADDR:10.244.0.1:8848}` 这种写法是"环境变量优先，没有就用冒号后的默认值"。
+
+### 4. Bean 的生命周期和作用域
+
+代码：`my-study-user/.../user/config/BeanLifecycleConfig.java`
+
+生命周期：
+
+```
+实例化（构造方法）
+ → 属性注入（@Autowired / 构造器参数）
+ → @PostConstruct
+ → InitializingBean.afterPropertiesSet / init-method
+ → BeanPostProcessor.postProcessAfterInitialization   ← AOP 代理在这里生成
+ → 使用中 ……
+ → @PreDestroy
+ → DisposableBean.destroy / destroy-method            ← 容器关闭时
+```
+
+- `@PostConstruct`：依赖都注入完了才执行。构造方法里 `@Autowired` 的字段还是 null，初始化逻辑放这里
+- 启动日志能看到顺序：`[Bean] DemoLifecycleBean 初始化完成（@PostConstruct）` 在 `start()（init-method）` 之前
+
+作用域：
+
+| 作用域 | 含义 |
+|---|---|
+| `singleton`（默认） | 整个容器一个实例，**所有请求共用** |
+| `prototype` | 每次 `getBean` 新建 |
+| `request` | 每个 HTTP 请求一个 |
+| `session` | 每个会话一个 |
+
+因为是 singleton，**不要把请求相关的状态存成成员变量**，会有并发问题。
+
+调 `GET /api/demo/scope` 多刷几次：singleton 的计数 `1 → 2 → 3`，request 对象的 id 每次都不一样。
+
+**坑**：request 作用域的 Bean 注入到 singleton 里时，注入的其实是**代理**。代理只拦截方法调用，所以状态必须通过 getter 访问，直接读字段拿到的是代理自己的字段，永远是 null（启动不报错，一调就 NPE）。
+
+**依赖注入的三种写法**（`DemoController` 里都有）：构造器注入（推荐，字段可以 final）、字段 `@Autowired`、setter 注入。
+
+### 5. 线程池、异步、定时任务
+
+代码：`my-study-user/.../user/config/AsyncConfig.java`、`user/demo/DemoListener.java`
+
+**线程池四个核心参数**：
+
+| 参数 | 含义 |
+|---|---|
+| `corePoolSize` | 常驻线程数 |
+| `maxPoolSize` | 线程最多开到多少 |
+| `queueCapacity` | 等待队列大小 |
+| 拒绝策略 | 队列满 + 线程也满了怎么办：`AbortPolicy`（默认，抛异常）/ `CallerRunsPolicy`（调用者自己跑，起到减速作用）/ `DiscardPolicy`（悄悄丢）/ `DiscardOldestPolicy`（丢最老的） |
+
+执行顺序：**先 core → 再排队 → 队列满了才加线程到 max → 还不够走拒绝策略**。不是先加线程再排队。
+
+**`@Async`**：方法在线程池里跑，调用方不等。适合发邮件、写日志这类不用马上知道结果的事。
+- 类上要有 `@EnableAsync`
+- 必须从别的 Bean 调用才生效（同类内部 `this.method()` 不走代理）
+- 不指定线程池时默认是 `SimpleAsyncTaskExecutor`（每次新开线程，不是真线程池），所以一定要指定：`@Async("taskExecutor")`
+
+调 `GET /api/demo/async`，日志里：
+```
+[Controller] 发起异步任务 thread=http-nio-18081-exec-9
+[Async] 开始 name=sendMail thread=ms-user-1
+```
+Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
+
+**`@Scheduled`**：类上要有 `@EnableScheduling`。
+
+| 写法 | 含义 |
+|---|---|
+| `fixedRate = 30000` | 上次**开始**后 30 秒再跑 |
+| `fixedDelay = 30000` | 上次**结束**后 30 秒再跑 |
+| `cron = "0 0 0 * * ?"` | 6 位：秒 分 时 日 月 周。这个是每天 0 点 |
+
+默认只有一个线程跑所有定时任务，一个卡住后面全延后，所以 `AsyncConfig` 里配了 `ThreadPoolTaskScheduler`。
+
+### 6. 事件监听
+
+代码：`my-study-user/.../user/demo/DemoListener.java`
+
+Spring 在启动和运行时会发布事件，可以监听：
+
+| 事件 | 时机 |
+|---|---|
+| `ApplicationReadyEvent` | 应用完全启动好，所有 Bean 就绪。"启动后做点什么"用它 |
+| `ApplicationStartedEvent` | 上下文刷新完成，比 Ready 早一点 |
+
+两种写法，效果一样：
+- 实现接口：`implements ApplicationListener<WebServerInitializedEvent>`（`common/StartupInfoLogger`）
+- 注解：方法上写 `@EventListener(ApplicationReadyEvent.class)`（`DemoListener`）
+
+也能发自定义事件：`applicationEventPublisher.publishEvent(new XxxEvent(...))`，然后 `@EventListener` 监听。用途是解耦：注册成功后发邮件、加积分，注册逻辑不用知道有谁在听。
+
+### 7. 统一返回与全局异常处理
+
+代码：`my-study-common/.../common/GlobalExceptionHandler.java`
+
+`@RestControllerAdvice` + `@ExceptionHandler(异常类型)`：Controller 抛出的异常按类型匹配到对应方法，统一转成 `Result`。业务代码只管 `throw new BusinessException(4001, "...")`，不用每个接口都 try/catch。
+
+调 `/api/demo/error/business` 和 `/api/demo/error/boom` 对比：
+
+| 抛的异常 | 前端看到 | 日志 |
+|---|---|---|
+| `BusinessException` | `code=4001` + 具体消息 | warn |
+| 未知异常 | `code=500` "系统繁忙" | error + 完整堆栈 |
+
+原则：业务异常的消息可以给前端看；未知异常的堆栈绝不返回给前端（会泄漏内部实现），只打日志。
+
+### 8. 参数校验 `@Valid`
+
+代码：`my-study-user/.../user/controller/TestController.java`、`model/dto/RegisterRequest.java`
+
+- 请求体上加 `@Valid`，字段上写 `@NotBlank`、`@NotNull`、`@Min`、`@Size`、`@Email` 等
+- 校验失败抛 `MethodArgumentNotValidException`，被全局异常处理器接住，返回所有不通过的原因拼成一句
+- `@RequestParam(defaultValue = "18")` 给默认值；类型转不过来（`/demo/users/abc`）抛 `MethodArgumentTypeMismatchException`
+
+常见注解：
+
+| 注解 | 含义 |
+|---|---|
+| `@NotNull` / `@NotBlank` / `@NotEmpty` | 非 null / 字符串非空且非空白 / 集合非空 |
+| `@Min` / `@Max` / `@Positive` | 数值范围 |
+| `@Size(min, max)` | 字符串长度或集合大小 |
+| `@Email` / `@Pattern` | 格式 |
+
+### 9. HTTP 接口常用注解
+
+| 注解 | 用在哪 | 含义 |
+|---|---|---|
+| `@RestController` | 类 | `@Controller` + `@ResponseBody`，返回值直接写成 JSON |
+| `@RequestMapping("/order")` | 类 | 路径前缀 |
+| `@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` | 方法 | 请求方式 + 路径 |
+| `@RequestBody` | 参数 | 整个请求体 JSON 反序列化成对象 |
+| `@RequestParam` | 参数 | `?name=x&page=1` 查询参数 |
+| `@PathVariable` | 参数 | `/users/{id}` 路径里的变量 |
+| `@RequestHeader` | 参数 | 请求头，本项目用它拿网关传来的 `X-User-Id` |
+| `@Valid` | 参数 | 触发参数校验 |
+
+### 10. HTTP 客户端的三种选择
+
+| | 是什么 | 本项目用在哪 |
+|---|---|---|
+| `RestTemplate` | 同步，Spring 自带，老项目常见 | 没用 |
+| `WebClient` | 异步响应式，WebFlux 栈 | 没用 |
+| `OpenFeign` | 声明式：写个接口加注解就能调，底层发 HTTP | `order` 调 `user` |
+
+Feign 的好处是不用自己拼 URL、处理序列化，还自带服务发现（`lb://`）和超时、日志配置。见上文「订单服务与 Feign 调用」。
+
+### 11. 事务 `@Transactional`
+
+加在 service 方法上，方法内多条 SQL 要么全成功要么全回滚。
+
+- 默认只对 `RuntimeException` 回滚，受检异常（如 `IOException`）不回滚。想都要：`@Transactional(rollbackFor = Exception.class)`
+- **失效场景**：同一个类里 `this.a()` 调带注解的 `b()`（绕过代理）；方法不是 public；异常被自己 catch 掉没抛出去
+- 传播行为（`propagation`）常见两种：`REQUIRED`（默认，有事务就加入，没有就新建）、`REQUIRES_NEW`（挂起当前事务，自己新开一个）
+- 本项目 `UserServiceImpl.register` / `OrderServiceImpl.create` 上有 `@Transactional`
+
+### 12. 其他已有的知识点（对应前文）
+
+| 知识点 | 在哪一节 |
+|---|---|
+| 自动装配 `AutoConfiguration.imports`、`@ConditionalOnXxx` | 「多模块与公共模块的自动装配」 |
+| 自定义数据源、连接池 HikariCP | 「数据源配置」 |
+| JWT 签发与校验、无状态鉴权 | 「用户服务」 |
+| 网关统一鉴权、先 remove 再 set 请求头 | 「网关」 |
+| 声明式 HTTP 调用 Feign、超时、降级、N+1 | 「订单服务与 Feign 调用」 |
+| 服务注册与发现、命名空间 | 「Nacos 注册中心」 |
+| ORM、`BaseMapper` vs 注解 vs XML、动态 SQL、分页插件、逻辑删除 | 「MyBatis-Plus 与 Mapper 扫描」 |
+| 数据库随服务拆分、不跨服务 JOIN | 「数据库随服务拆分」 |
+
+### 还没加的（以后可以补）
+
+- 缓存：Spring Cache + Redis（`@Cacheable`、缓存穿透 / 击穿 / 雪崩）
+- 分布式事务、消息队列（RocketMQ / Kafka）
+- 限流、熔断（Sentinel）、重试
+- 单元测试、MockMvc
+- Docker 部署、CI/CD
+
 ## 配置文件说明（application.yml）
 
 | 节点 | 作用 |
@@ -269,6 +585,7 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 | `jwt.*` | JWT 密钥与有效期（user 和 gateway） |
 | `mybatis-plus.*` | 驼峰映射、SQL 日志、逻辑删除、XML 位置 `mapper-locations`（user / order） |
 | `spring.cloud.openfeign.client.config.default.*` | Feign 连接 2 秒 / 读 3 秒超时（order） |
+| `app.*` | 自定义配置，演示三种读取方式（user） |
 | `spring.cloud.gateway.server.webflux.*` | 路由、跨域、服务发现开关（gateway）。旧前缀 `spring.cloud.gateway.*` 已改名，见上文 |
 | `gateway.whitelist.*` | 鉴权白名单（gateway） |
 
@@ -389,6 +706,40 @@ PowerShell 切 JDK：`$env:JAVA_HOME = 'D:\Lan\jdk\jdk-25'`，或运行 `D:\Lan\
 ## 变更记录
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
+
+### 2026-12-05 — 增加 Java / Spring 基础知识点示例
+
+**新增**
+
+- common：`web/LoggingFilter`（过滤器）、`aop/ServiceLogAspect`（AOP 切面，带密码脱敏），依赖 `spring-boot-starter-aop`
+- user：`web/LoggingInterceptor`（拦截器）、`config/WebMvcConfig`（注册拦截器）、`config/AppProperties`（读配置）、`config/BeanLifecycleConfig`（Bean 生命周期 / 作用域）、`config/AsyncConfig`（线程池 / 异步 / 定时任务）
+- user：`demo/DemoController`（8 个演示接口）、`demo/DemoListener`（事件监听 / 定时任务 / 异步方法）
+- 网关：`/api/demo/**` 转发到 ms-user 并加入白名单（不需要登录）
+
+**修改**
+
+- `UserApplication` 加 `@ConfigurationPropertiesScan`
+- user 的 yml 加 `app.*` 配置
+- `README.md`：新增「知识点」一节（按请求路径排 12 个知识点）和演示接口表
+
+**验证**（用新打的 user jar 在 18081 端口单独起了一份，没动 IDEA 里的服务；验证完已停掉）
+
+- 四模块 `clean package` 成功；启动 0 个 ERROR
+- 过滤器 → 拦截器 → Controller → 拦截器 → 过滤器，日志顺序与注释一致，拦截器能打出 `DemoController#order`，过滤器不能
+- 三种读配置方式结果一致，列表和嵌套对象都绑定正确
+- Bean 作用域：singleton 计数 1 → 2 → 3，request 对象 id 三次都不同
+- 异步：不等待时立即返回；等待时耗时 2002ms；任务跑在 `ms-user-*` 线程，Controller 在 `http-nio-*`
+- 定时任务跑在 `ms-user-sched-1`；`ApplicationReadyEvent` 在 `Started` 之后触发
+- AOP：`login` 被环绕，日志为 `LoginRequest[password=******]`，全日志明文密码 0 次
+- 全局异常：类型不对 400、业务异常 4001、未知异常 500（前端只见"系统繁忙"）
+- **未做**：网关转发 `/api/demo/**` 没有实测（8080 被占用）。直连 18081 的 `/demo/**` 全部通过
+
+**验证中抓到并修掉的 3 个问题**
+
+1. `AppProperties`（record）加了 `@Component`，启动失败：Spring 把构造器参数当成要注入的 Bean。改为 `@ConfigurationPropertiesScan`
+2. `RequestScopedBean` 用 public 字段暴露状态，注入的是代理，直接读字段拿到 null，调 `/demo/scope` 报 NPE。改为 getter
+3. AOP 切面把登录请求的明文密码打进了日志。加了按 `password` 字段名脱敏
+
 
 ### 2026-12-05 — 网关配置键改为新前缀（消除启动 WARN）
 

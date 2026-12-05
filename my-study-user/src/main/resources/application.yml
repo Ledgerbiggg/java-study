@@ -57,6 +57,16 @@ jwt:
   secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}   # 至少 32 字节（HS256 要求）
   expire-minutes: 120                     # token 有效期（分钟）
 
+# 自定义配置。演示三种读取方式（@Value / @ConfigurationProperties / Environment），见 config/AppProperties
+app:
+  name: ms-user-demo
+  page-size: 20
+  features:                               # 列表写法：- 开头的每一项是一个元素
+    - register
+    - login
+  security:                               # 嵌套对象
+    login-max-retry: 5
+
 # Swagger / OpenAPI 文档
 springdoc:
   api-docs:
@@ -69,3 +79,5 @@ springdoc:
 logging:
   level:
     com.ledger.mystudy: debug     # 打印自己代码的 debug 日志，方便学习时看调用过程
+    # 想看 Spring MVC 自己怎么处理一个请求（遍历 HandlerMapping 找接口、执行拦截器链），打开下面这行：
+    # org.springframework.web.servlet: trace

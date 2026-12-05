@@ -2,6 +2,7 @@ package com.ledger.mystudy.user;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
 import org.mybatis.spring.annotation.MapperScan;
 
@@ -13,10 +14,15 @@ import org.mybatis.spring.annotation.MapperScan;
  *
  * @MapperScan：告诉 MyBatis 去哪个包找 Mapper 接口。Mapper 是接口、没有 @Repository 之类的注解，
  * 不指定的话 Spring 不知道要为它创建 bean，启动时报 "required a bean of type 'UserMapper' that could not be found"。
+ *
+ * @ConfigurationPropertiesScan：扫描带 @ConfigurationProperties 的类并把它们注册成 Bean。
+ * 没有它的话 record 写法的配置类（AppProperties）不会被注册，注入时报找不到 Bean。
+ * 这是 @ComponentScan 之外的另一套扫描，因为配置属性类是靠"绑定 yml"创建的，不走普通组件扫描。
  */
 @SpringBootApplication
 @EnableDiscoveryClient
 @MapperScan("com.ledger.mystudy.user.mapper")
+@ConfigurationPropertiesScan("com.ledger.mystudy.user.config")
 public class UserApplication {
 
     public static void main(String[] args) {
