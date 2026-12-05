@@ -10,36 +10,41 @@ spring:
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:biaoge666}
     gateway:
-      discovery:
-        locator:
-          enabled: false      # 关掉"按服务名自动建路由"。只走下面手写的 routes，避免把内部服务无意暴露出去
-      routes:
-        # 路由 = "什么样的请求，转到哪个服务"。一条路由三部分：id、uri、predicates
-        - id: user-service
-          uri: lb://ms-user    # lb:// 表示负载均衡：去 Nacos 查 ms-user 的所有实例，挑一个转发
-          predicates:
-            - Path=/api/user/**,/api/auth/**   # 匹配这些路径的请求走这条路由
-          filters:
-            - StripPrefix=1     # 去掉第一段 /api：/api/auth/login -> /auth/login（user 服务里没有 /api 前缀）
+      # 注意前缀：Spring Cloud Gateway 2025.0.x 起配置键从 spring.cloud.gateway.* 改成了
+      # spring.cloud.gateway.server.webflux.*（把"服务端"和"WebFlux 响应式栈"明确写进前缀，为将来的 MVC 版网关留位置）。
+      # 旧键启动时会被自动映射到新键并打一段 WARN（PropertiesMigrationListener），功能不受影响，但以后版本会失效。
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: false      # 关掉"按服务名自动建路由"。只走下面手写的 routes，避免把内部服务无意暴露出去
+          routes:
+            # 路由 = "什么样的请求，转到哪个服务"。一条路由三部分：id、uri、predicates
+            - id: user-service
+              uri: lb://ms-user    # lb:// 表示负载均衡：去 Nacos 查 ms-user 的所有实例，挑一个转发
+              predicates:
+                - Path=/api/user/**,/api/auth/**   # 匹配这些路径的请求走这条路由
+              filters:
+                - StripPrefix=1     # 去掉第一段 /api：/api/auth/login -> /auth/login（user 服务里没有 /api 前缀）
 
-        - id: order-service
-          uri: lb://ms-order
-          predicates:
-            - Path=/api/order/**
-          filters:
-            - StripPrefix=1     # /api/order/my -> /order/my
+            - id: order-service
+              uri: lb://ms-order
+              predicates:
+                - Path=/api/order/**
+              filters:
+                - StripPrefix=1     # /api/order/my -> /order/my
 
-      # 跨域：浏览器直接调后端不同域名/端口时会先发 OPTIONS 预检请求，必须在网关统一处理
-      # （不能让预检请求被鉴权过滤器拦成 401，所以下面 default-filters 里加了 DedupeResponseHeader，
-      #   并且 CORS 配置放在 gateway.globalcors，优先级高于路由过滤器）
-      globalcors:
-        cors-configurations:
-          '[/**]':
-            allowedOriginPatterns: "*"
-            allowedMethods: "*"
-            allowedHeaders: "*"
-            allowCredentials: true
-            maxAge: 3600
+          # 跨域：浏览器直接调后端不同域名/端口时会先发 OPTIONS 预检请求，必须在网关统一处理
+          # （不能让预检请求被鉴权过滤器拦成 401，所以下面 default-filters 里加了 DedupeResponseHeader，
+          #   并且 CORS 配置放在 globalcors，优先级高于路由过滤器）
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOriginPatterns: "*"
+                allowedMethods: "*"
+                allowedHeaders: "*"
+                allowCredentials: true
+                maxAge: 3600
 
 server:
   port: 8080

@@ -5,6 +5,9 @@ import com.ledger.mystudy.order.model.vo.UserVO;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+
+import java.util.List;
 
 /**
  * 用户服务的 Feign 客户端 —— 这是本项目的核心学习点。
@@ -27,4 +30,12 @@ public interface UserClient {
     /** 看起来像调本地方法，实际是 HTTP 调用 ms-user 服务的 GET /user/{id} */
     @GetMapping("/{id}")
     Result<UserVO> getUserById(@PathVariable("id") Long id);
+
+    /**
+     * 批量查用户：GET /user/batch?ids=1&ids=2&ids=3
+     * Spring MVC 会把同名多个参数收成一个 List，所以服务端用的是 @RequestParam List<Long> ids。
+     * 一批订单要显示用户名时调这个，不要循环调上面的单查（那是 N+1 问题）。
+     */
+    @GetMapping("/batch")
+    Result<List<UserVO>> listByIds(@RequestParam("ids") List<Long> ids);
 }

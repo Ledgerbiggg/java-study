@@ -1,7 +1,11 @@
 package com.ledger.mystudy.order.service;
 
 import com.ledger.mystudy.order.model.dto.CreateOrderRequest;
+import com.ledger.mystudy.order.model.entity.Order;
+import com.ledger.mystudy.order.model.query.OrderQuery;
 import com.ledger.mystudy.order.model.vo.OrderVO;
+import com.ledger.mystudy.order.model.vo.PageResult;
+import com.ledger.mystudy.order.model.vo.UserOrderStat;
 
 import java.util.List;
 
@@ -15,4 +19,16 @@ public interface OrderService {
 
     /** 按 id 查订单详情 */
     OrderVO getById(Long id);
+
+    /** 按可选条件查订单列表（XML 动态 SQL） */
+    List<OrderVO> search(OrderQuery query);
+
+    /** 分页查询（XML 动态 SQL + MyBatis-Plus 分页插件） */
+    PageResult<OrderVO> page(long current, long size, OrderQuery query);
+
+    /** 按用户统计订单（XML：GROUP BY + 聚合） */
+    List<UserOrderStat> statsByUser(List<Long> userIds);
+
+    /** 支付订单：只能支付自己的、且是"待支付"的订单，返回是否成功 */
+    boolean pay(Long userId, String orderNo);
 }

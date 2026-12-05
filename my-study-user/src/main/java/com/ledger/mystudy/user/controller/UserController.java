@@ -11,7 +11,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 用户查询接口。
@@ -39,5 +42,12 @@ public class UserController {
             throw new BusinessException(4004, "用户不存在");
         }
         return Result.success(user);
+    }
+
+    @Operation(summary = "按 id 批量查用户", description = "给 order 服务查一批订单的用户名用，一次调用代替 N 次")
+    @GetMapping("/batch")
+    public Result<List<UserVO>> listByIds(@RequestParam List<Long> ids) {
+        log.debug("[UserController] listByIds ids={}", ids);
+        return Result.success(userService.listByIds(ids));
     }
 }

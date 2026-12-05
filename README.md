@@ -26,8 +26,13 @@ my-study/
 │   └── resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ├── my-study-user/     (8081, ms-user)    # 用户服务：注册 / 登录 / 签发 JWT / 查用户
 ├── my-study-order/    (8082, ms-order)   # 订单服务：下单 / 查订单，通过 Feign 调 user
+│   ├── mapper/OrderMapper.java          # 注解写法 + XML 写法都在这个接口里
+│   ├── resources/mapper/OrderMapper.xml # 手写 SQL：动态条件 / foreach / 聚合 / 分页
+│   ├── model/query/OrderQuery.java      # 列表查询条件（record）
+│   ├── model/vo/                        # OrderVO / PageResult / UserOrderStat / UserVO
+│   └── config/MybatisPlusConfig.java    # 分页插件
 ├── my-study-gateway/  (8080, ms-gateway) # 网关：路由转发 + JWT 统一鉴权 + 跨域
-├── sql/ms_tables.sql               # 学习专用表 ms_user / ms_order + 测试账号
+├── sql/ms_tables.sql               # 学习专用表 ms_user / ms_order + 测试账号（建在 test 库）
 └── deploy/nacos/docker-compose.yml  # Nacos 在 NAS 上的部署文件（副本）
 ```
 
@@ -55,7 +60,7 @@ my-study/
             │                                 │
             └───────────────┬─────────────────┘
                             ▼
-                   MySQL（ledger 库）
+                   MySQL（test 库）
           ms_user（只 user 读写）  ms_order（只 order 读写）
 
   三个服务启动时都注册到 Nacos（8848），网关和 Feign 靠它查到对方的实际地址
@@ -102,6 +107,36 @@ JDBC URL 里固定带了 `useSSL=false&serverTimezone=Asia/Shanghai&characterEnc
 - 下划线列名自动映射驼峰属性（`map-underscore-to-camel-case`），逻辑删除字段 `deleted`（1 已删 0 正常）。
 - `log-impl: StdOutImpl` 把执行的 SQL 打到控制台，学习用，生产去掉。
 
+**写 SQL 的三种方式**（项目里两个 Mapper 正好是对照）：
+
+| 方式 | 用在哪 | 什么时候用 |
+|---|---|---|
+| `BaseMapper` 自带方法 | `UserMapper`（空接口，继承 `BaseMapper<User>`） | 单表增删改查。配合 `LambdaQueryWrapper` 一行搞定 `WHERE id IN (...)` |
+| 注解 `@Select` 等 | `OrderMapper.countByUserAndStatus` | SQL 很短、没有动态逻辑 |
+| XML 映射文件 | `OrderMapper.xml` | 有 `<if>` 动态条件、`<foreach>`、`<sql>` 片段复用、聚合结果映射到专门的类 |
+
+user 服务只有单表 CRUD，所以 `UserMapper` 保持空接口，用 `LambdaQueryWrapper` 就够了；复杂查询的写法全部放在 order 的 `OrderMapper.xml` 里演示。
+
+**`OrderMapper.xml` 里演示的 5 个写法**（文件内有逐行注释）：
+
+| XML 里的 id | 演示的点 | 对应接口 |
+|---|---|---|
+| `selectByCondition` | `<where>` + `<if>` 动态条件，`<sql>` 片段 + `<include>` 复用列 | `GET /order/search` |
+| `selectPageByCondition` | 分页插件：方法第一个参数传 `IPage`，自动加 `COUNT` 和 `LIMIT` | `GET /order/page` |
+| `selectByOrderNos` | `<foreach>` 拼 `IN (?, ?, ?)` | 未接接口，仅演示 |
+| `selectUserOrderStats` | `GROUP BY` + 聚合函数，`resultType` 映射到专门的 record | `GET /order/stats` |
+| `updateStatusByOrderNo` | 带前置条件的 `UPDATE`，用受影响行数判断成功与否 | `POST /order/{orderNo}/pay` |
+
+- `#{xx}` 是预编译占位符（JDBC 的 `?`），防 SQL 注入；`${xx}` 是字符串直接拼接，只能用在列名、表名这类不能加引号的地方。
+- 多个参数的 Mapper 方法必须用 `@Param` 起名，XML 里用 `参数名.属性名` 访问（见 `selectPageByCondition` 的 `#{query.userId}`）。只有一个对象参数时可以直接写属性名。
+- 分页插件 `PaginationInnerInterceptor` 在 `MybatisPlusConfig` 里注册，并且 **3.5.9 起要单独引 `mybatis-plus-jsqlparser` 依赖**，否则编译能过、请求分页接口时才报错。
+
+**record 做 `resultType` 的坑**：`UserOrderStat` 是 record，没有 setter，MyBatis 走"构造器自动映射"，要求**结果集的列数 = record 的组件数**。`username` 这列 `ms_order` 表里没有（靠 Feign 取），所以 SQL 里用 `NULL AS username` 占位，否则报：
+```
+Constructor auto-mapping failed. The constructor takes '6' arguments, but there are only '5' columns in the result set.
+```
+record 做**查询参数**（如 `OrderQuery`）没有这个限制，`#{userId}` 和 `<if test>` 都能正常取值。
+
 ### 4. 用户服务（ms-user）
 
 | 接口 | 说明 |
@@ -109,6 +144,7 @@ JDBC URL 里固定带了 `useSSL=false&serverTimezone=Asia/Shanghai&characterEnc
 | `POST /auth/register` | 注册，body `{"username","password","nickname"}`，返回新用户 id。密码用 BCrypt 哈希后入库，不存明文 |
 | `POST /auth/login` | 登录，body `{"username","password"}`，返回 `{token, expiresIn, user}`。token 有效期 120 分钟 |
 | `GET /user/{id}` | 查用户。这个接口主要给 order 服务通过 Feign 调 |
+| `GET /user/batch?ids=1&ids=2` | 批量查用户。给 order 服务查"一批订单的用户名"用，一次调用代替 N 次（避免 N+1） |
 | `GET /test/*` | 原单体骨架留下的 4 个测试接口，原样保留 |
 
 业务码：`4001` 用户名已存在 / 名称不允许为 admin，`4002` 用户名或密码错误，`4003` 账号已被禁用，`4004` 用户不存在。
@@ -122,6 +158,12 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 | `POST /order` | 下单，body `{"productName","amount"}`。下单人取自请求头 `X-User-Id`，前端不能指定 |
 | `GET /order/my` | 当前用户的全部订单 |
 | `GET /order/{id}` | 订单详情 |
+| `GET /order/search` | 按条件搜**自己的**订单。参数都可选：`status`、`productName`、`minAmount`、`maxAmount`、`beginTime`、`endTime`（ISO 格式如 `2026-12-05T00:00:00`） |
+| `GET /order/page` | 自己的订单分页。`current`（默认 1）、`size`（默认 10，最大 100）、可选 `status`、`productName` |
+| `GET /order/stats` | 自己的订单统计：总数、总金额、已支付金额、最近下单时间 |
+| `POST /order/{orderNo}/pay` | 支付。只能支付**自己的**、**待支付的**订单；重复支付或支付别人的订单返回 `4006` |
+
+> `search` / `page` / `stats` / `pay` 的 `userId` 一律取自网关传来的 `X-User-Id`，前端传不了别人的 id，所以普通用户只能查到、操作自己的订单。真实系统里"管理员看全部订单"应另做 `/admin` 接口并校验角色。
 
 **服务间调用**：`client/UserClient.java` 是一个带 `@FeignClient(name = "ms-user", path = "/user")` 的接口，调用时 Feign 在背后发 HTTP 请求：`ms-user` 这个名字 → 去 Nacos 查到实际地址 → `GET /user/{id}`。
 
@@ -134,6 +176,8 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 
 - `url = "${user-service.url:}"`：默认空字符串表示走 Nacos 服务发现。本地调试不想依赖 Nacos 时传 `--user-service.url=http://127.0.0.1:8081` 直连。
 - **降级**（`OrderServiceImpl.fetchUsernameSafely`）：订单已经落库，拿用户名只是为了返回值好看。user 服务连不上或超时，记一条 warn 日志、`username` 返回 null，订单照常返回。不能让"user 服务挂了"导致"订单也查不了"，这种故障扩散叫级联故障。
+- **批量查用户名**（`OrderServiceImpl.loadUsernames`）：列表 / 分页 / 统计接口返回的订单可能属于多个用户，做法是先收集 `userId` 去重，再调一次 `GET /user/batch` 拿回 `userId -> username` 映射。不要每条订单调一次 `/user/{id}`，那是 N+1 问题：一页 100 条订单就是 100 次 HTTP 调用。user 服务挂了同样降级，`username` 为 null。
+- **`pay` 的归属校验放在 SQL 里**：`UPDATE ... WHERE order_no = ? AND user_id = ? AND status = 0`。不是"先查出来再比较 userId"——那是两条语句，中间订单可能被别人改掉；一条 `UPDATE` 自带条件，由数据库保证原子性。受影响行数为 0 就代表"订单不存在 / 不是本人的 / 已不是待支付"，三种情况统一返回失败。
 - `FeignTokenRelayInterceptor` 把进来的 `Authorization` 头原样带给 user 服务，服务间调用不丢登录态。
 - **order 故意不配 `jwt.secret`**：它不解析 token，鉴权统一在网关做。
 
@@ -141,7 +185,9 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 
 ### 6. 网关（ms-gateway）
 
-**路由**（`application.yml` 的 `spring.cloud.gateway.routes`）：
+**路由**（`application.yml` 的 `spring.cloud.gateway.server.webflux.routes`）：
+
+> 配置前缀是 `spring.cloud.gateway.server.webflux.`，不是老教程里的 `spring.cloud.gateway.`。Spring Cloud Gateway 2025.0.x 起把"服务端 + WebFlux 栈"明确写进了前缀。用旧前缀启动时不会失败，但会打一段 `PropertiesMigrationListener` 的 WARN（`The use of configuration keys that have been renamed was found in the environment`），并自动把旧键映射到新键；以后版本会直接失效。
 
 | 路径 | 转发到 | 转发后 |
 |---|---|---|
@@ -194,7 +240,7 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 
 ### 9. 数据库随服务拆分
 
-`sql/ms_tables.sql`，学习专用表，建在现有的 `ledger` 库里：
+`sql/ms_tables.sql`，学习专用表，建在独立的 **`test`** 库里（不碰 `ledger` 等业务库；脚本自带 `CREATE DATABASE IF NOT EXISTS test` + `USE test`）：
 
 | 表 | 归属 | 说明 |
 |---|---|---|
@@ -221,12 +267,12 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 | `server.port` | 端口 |
 | `mysql.master.*` | 数据库配置（见上文「数据源配置」） |
 | `jwt.*` | JWT 密钥与有效期（user 和 gateway） |
-| `mybatis-plus.*` | 驼峰映射、SQL 日志、逻辑删除（user / order） |
+| `mybatis-plus.*` | 驼峰映射、SQL 日志、逻辑删除、XML 位置 `mapper-locations`（user / order） |
 | `spring.cloud.openfeign.client.config.default.*` | Feign 连接 2 秒 / 读 3 秒超时（order） |
-| `spring.cloud.gateway.*` | 路由、跨域（gateway） |
+| `spring.cloud.gateway.server.webflux.*` | 路由、跨域、服务发现开关（gateway）。旧前缀 `spring.cloud.gateway.*` 已改名，见上文 |
 | `gateway.whitelist.*` | 鉴权白名单（gateway） |
 
-可用环境变量覆盖的项（都有默认值）：`NACOS_ADDR`、`NACOS_NAMESPACE`、`NACOS_USERNAME`、`NACOS_PASSWORD`、`MYSQL_ADDR`、`MYSQL_USER`、`MYSQL_PASSWORD`、`JWT_SECRET`。
+可用环境变量覆盖的项（都有默认值）：`NACOS_ADDR`、`NACOS_NAMESPACE`、`NACOS_USERNAME`、`NACOS_PASSWORD`、`MYSQL_ADDR`、`MYSQL_USER`、`MYSQL_PASSWORD`、`MYSQL_DATABASE`、`JWT_SECRET`。
 
 ## Nacos 注册中心
 
@@ -258,7 +304,7 @@ Nacos 3.1.1 部署在 NAS 上，compose 文件在 NAS 的 `/vol1/1000/系统/doc
 
 ### 1. 准备
 
-1. 建表：`mysql -h<地址> -uroot -p ledger < sql/ms_tables.sql`
+1. 建表：`mysql -h<地址> -uroot -p < sql/ms_tables.sql`（脚本自己会建 `test` 库并切过去）
 2. Nacos 已启动（见上一节）
 
 ### 2. 编译打包
@@ -307,7 +353,17 @@ curl http://localhost:8080/api/user/1 -H "Authorization: Bearer <token>"
 curl -X POST http://localhost:8080/api/order -H "Authorization: Bearer <token>" -H 'Content-Type: application/json' -d '{"productName":"test","amount":1.5}'
 # 我的订单
 curl http://localhost:8080/api/order/my -H "Authorization: Bearer <token>"
+# 按条件搜自己的订单（所有条件都可选，不传就不筛）
+curl "http://localhost:8080/api/order/search?status=0" -H "Authorization: Bearer <token>"
+# 分页：第 1 页，每页 2 条
+curl "http://localhost:8080/api/order/page?current=1&size=2" -H "Authorization: Bearer <token>"
+# 自己的订单统计
+curl http://localhost:8080/api/order/stats -H "Authorization: Bearer <token>"
+# 支付订单（把 <orderNo> 换成下单返回的 orderNo）
+curl -X POST http://localhost:8080/api/order/<orderNo>/pay -H "Authorization: Bearer <token>"
 ```
+
+> 调 `/order/search`、`/order/page`、`/order/stats` 时看 order 服务的控制台，`StdOutImpl` 会打印出生成的真实 SQL，能直观看到传了哪些条件、分页插件加的 `LIMIT`。
 
 > Git Bash 里 curl 的 `-d` 直接写中文会按 GBK 发出去，服务端报 `Invalid UTF-8 start byte`。测中文把请求体写成 UTF-8 文件用 `--data-binary @file.json`。
 
@@ -321,8 +377,8 @@ PowerShell 切 JDK：`$env:JAVA_HOME = 'D:\Lan\jdk\jdk-25'`，或运行 `D:\Lan\
 
 | 模块 | 产物 | 大小 |
 |---|---|---|
-| my-study-user | `my-study-user-0.0.1-SNAPSHOT.jar` | 约 48 MB |
-| my-study-order | `my-study-order-0.0.1-SNAPSHOT.jar` | 约 57 MB |
+| my-study-user | `my-study-user-0.0.1-SNAPSHOT.jar` | 约 50 MB |
+| my-study-order | `my-study-order-0.0.1-SNAPSHOT.jar` | 约 62 MB |
 | my-study-gateway | `my-study-gateway-0.0.1-SNAPSHOT.jar` | 约 52 MB |
 | my-study-common | `my-study-common-0.0.1-SNAPSHOT.jar` | 约 18 KB，普通类库，不能运行 |
 
@@ -333,6 +389,65 @@ PowerShell 切 JDK：`$env:JAVA_HOME = 'D:\Lan\jdk\jdk-25'`，或运行 `D:\Lan\
 ## 变更记录
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
+
+### 2026-12-05 — 网关配置键改为新前缀（消除启动 WARN）
+
+**修改**
+
+- `my-study-gateway/src/main/resources/application.yml`：`spring.cloud.gateway.*` 下的 `discovery.locator`、`routes`、`globalcors` 全部挪到 `spring.cloud.gateway.server.webflux.*`
+
+**验证**
+
+- `mvn -DskipTests -pl my-study-gateway -am clean package` 成功，JDK 25
+- 从打好的 jar 里读三个配置类的 `@ConfigurationProperties` 注解，前缀分别是 `spring.cloud.gateway.server.webflux`（`GatewayProperties`）、`...server.webflux.discovery.locator`（`DiscoveryLocatorProperties`）、`...server.webflux.globalcors`（`GlobalCorsProperties`），与 yml 一致
+- 用 Spring Boot 的 `YamlPropertySourceLoader` 解析新 yml：14 个网关配置键全部是新前缀，旧前缀键 0 个
+- **未做**：没有重新启动网关看 WARN 是否消失（8080 被 IDEA 里运行的服务占用）。待用户重启网关后确认
+
+**说明**
+
+- Spring Cloud Gateway 2025.0.x 起配置键改名（artifact 版本 4.3.5）。旧键会被自动映射到新键，所以之前网关功能一直正常，那段日志只是 WARN 不是报错
+- `gateway.whitelist.*` 是本项目自定义的配置，不是 Spring Cloud Gateway 的，前缀不变
+
+
+### 2026-12-05 — Mapper 手写 SQL 示例（XML / 注解 / 分页插件）+ 学习表迁到 test 库
+
+**新增**
+
+- `my-study-order/src/main/resources/mapper/OrderMapper.xml`：`resultMap`、`<sql>` 片段、`<where>`+`<if>` 动态条件、`<foreach>`、`GROUP BY` 聚合、带前置条件的 `UPDATE`
+- `OrderMapper`：注解写法 `countByUserAndStatus`，以及对应 XML 的 5 个方法
+- `model/query/OrderQuery`（查询条件 record）、`model/vo/PageResult`（分页结果）、`model/vo/UserOrderStat`（统计结果）
+- `config/MybatisPlusConfig`：注册 `PaginationInnerInterceptor`
+- `UserService.listByIds` / `UserController GET /user/batch`：批量查用户，给 order 避免 N+1
+- `UserClient.listByIds`：order 侧的 Feign 声明
+- 订单新接口：`GET /order/search`、`GET /order/page`、`GET /order/stats`、`POST /order/{orderNo}/pay`
+- 依赖：`mybatis-plus-jsqlparser`（分页插件 3.5.9 起需要单独引）
+
+**修改**
+
+- user / order 的 yml：`MYSQL_DATABASE` 默认值改为 `test`；order 加 `mybatis-plus.mapper-locations`
+- `OrderService` / `OrderServiceImpl`：新增 `search` / `page` / `statsByUser` / `pay`，批量取用户名抽成 `loadUsernames`
+- `sql/ms_tables.sql`：改为自带 `CREATE DATABASE IF NOT EXISTS test` + `USE test`
+- `README.md`：项目结构、MyBatis 三种写法对照、order / user 接口清单、数据库一节改为 `test` 库
+
+**验证**
+
+- `mvn -DskipTests clean package` 四模块 SUCCESS，JDK 25；胖 jar 内确认含 `mapper/OrderMapper.xml` 和 `mybatis-plus-jsqlparser-3.5.19.jar`
+- **用项目真实依赖（MyBatis 3.5.19）+ 真实 `OrderMapper.xml` 连 `test` 库跑了一遍 SQL 层**（不占端口，不影响 IDEA 里运行的服务）：
+  - `selectByCondition`：不传条件时只生成 `WHERE deleted = 0`；传 userId / status / productName / minAmount 时 4 个条件全部拼上，无多余 `AND`
+  - `selectUserOrderStats`：正确映射为 `UserOrderStat[userId=1, totalCount=1, totalAmount=1.00, paidAmount=0.00, ...]`
+  - `selectPageByCondition`：分页插件生效，`total / pages / current / size` 均正确填充
+  - `selectByOrderNos`（`<foreach>`）：按订单号批量查出 1 条
+  - `updateStatusByOrderNo` 归属校验（事务内执行后回滚，未留任何改动）：别人（userId=999）支付 → 0 行；本人支付待支付订单 → 1 行；重复支付 → 0 行；回滚后 `status` 仍为 0
+- **验证过程中抓到并修掉 3 个编译发现不了的运行时 bug**：
+  1. record 做 `resultType` 时列数（5）≠ 组件数（6），`/order/stats` 必报 `Constructor auto-mapping failed` → SQL 补 `NULL AS username`
+  2. 分页方法有两个参数，XML 里 `#{userId}` 找不到参数，`/order/page` 必报 `Parameter 'userId' not found` → Mapper 加 `@Param("query")`，XML 用 `query.userId`
+  3. `pay` 没校验订单归属，知道 orderNo 就能支付别人的订单 → `UPDATE` 的 `WHERE` 加 `user_id = ?`
+- **未做**：没有经过网关的 HTTP 端到端实测（8081 / 8082 被 IDEA 里运行的服务占用，未另起进程）。待用户在 IDEA 重启三个服务后自测
+
+**说明**
+
+- 学习表从 `ledger` 库迁到了 `test` 库（用户要求：不放 `ledger`）。`ledger.ms_user` / `ledger.ms_order` 两张旧表**尚未删除**，等用户确认后再删
+- 所有 order 的 SQL 只碰 `ms_order` 一张表，不 JOIN `ms_user`；用户名一律 Feign 批量查 + 降级为 null
 
 ### 2026-12-05 — 改成微服务架构（多模块 + Nacos + 网关 + Feign）
 

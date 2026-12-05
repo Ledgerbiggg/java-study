@@ -16,6 +16,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 
 @Service
 public class UserServiceImpl implements UserService {
@@ -89,6 +91,20 @@ public class UserServiceImpl implements UserService {
         log.debug("[getById] id={}", id);
         User user = userMapper.selectById(id);   // 逻辑删除的用户 MyBatis-Plus 会自动过滤掉
         return user == null ? null : toVO(user);
+    }
+
+    @Override
+    public List<UserVO> listByIds(List<Long> ids) {
+        log.debug("[listByIds] ids={}", ids);
+        // 空集合必须提前返回：传给 in() 会拼出 IN ()，是 SQL 语法错误
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        // 对比 order 服务 XML 里手写的 <foreach>：这里一行就拼出了 WHERE id IN (?, ?, ?)，
+        // 简单查询用它更省事；SQL 一复杂（多表、分组、动态排序）还是得写 XML
+        List<User> users = userMapper.selectList(
+                new LambdaQueryWrapper<User>().in(User::getId, ids));
+        return users.stream().map(this::toVO).toList();
     }
 
     private UserVO toVO(User u) {

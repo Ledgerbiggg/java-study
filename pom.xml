@@ -77,6 +77,13 @@
                 <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
                 <version>${mybatis-plus.version}</version>
             </dependency>
+            <!-- 分页插件依赖的 SQL 解析器。MyBatis-Plus 3.5.9 起把它从主包里拆了出去，
+                 想用 PaginationInnerInterceptor 就必须单独引，否则运行到分页时才报错（编译发现不了） -->
+            <dependency>
+                <groupId>com.baomidou</groupId>
+                <artifactId>mybatis-plus-jsqlparser</artifactId>
+                <version>${mybatis-plus.version}</version>
+            </dependency>
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-api</artifactId>

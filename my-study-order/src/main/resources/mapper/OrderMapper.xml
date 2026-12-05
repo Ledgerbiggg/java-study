@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+    OrderMapper 对应的 XML 映射文件。
+
+    约定：namespace 必须是 Mapper 接口的全限定名；XML 放在 classpath 的 mapper/ 目录下，
+    由 application.yml 里的 mybatis-plus.mapper-locations 扫描到。
+    接口里的方法名 = 下面的 <select id>，靠这两者对上。
+
+    MyBatisX 插件装上后，接口方法左边会出现一个小鸟图标，点一下直接跳到这里。
+-->
+<mapper namespace="com.ledger.mystudy.order.mapper.OrderMapper">
+
+    <!--
+        resultMap：手动描述"结果集的每一列 -> Java 对象的哪个属性"。
+        单表查询用不上（下划线转驼峰自动映射），它主要用在两种场景：
+          1. 列名和属性名对不上，比如聚合函数的结果
+          2. 一对多 / 多对一关联查询（本项目按微服务拆了库，不做联表，所以没有这种例子）
+        这里先定义一个最简单的，演示完整写法。
+    -->
+    <resultMap id="orderResultMap" type="com.ledger.mystudy.order.model.entity.Order">
+        <id     column="id"          property="id"/>
+        <result column="order_no"    property="orderNo"/>
+        <result column="user_id"     property="userId"/>
+        <result column="product_name" property="productName"/>
+        <result column="amount"      property="amount"/>
+        <result column="status"      property="status"/>
+        <result column="deleted"     property="deleted"/>
+        <result column="created_at"  property="createdAt"/>
+        <result column="updated_at"  property="updatedAt"/>
+    </resultMap>
+
+    <!-- 每个查询都重复出现的列，抽出来做成 SQL 片段，用 <include> 引入 -->
+    <sql id="baseColumns">
+        id, order_no, user_id, product_name, amount, status, deleted, created_at, updated_at
+    </sql>
+
+    <!--
+        【1】带可选条件的列表查询：动态 SQL 的 <where> + <if>
+
+        <where> 会自动处理两件烦人的事：
+          - 一个条件都没传时，不会留下孤零零的 WHERE
+          - 多个条件时，自动去掉开头多余的 AND / OR
+        #{xx} 是预编译占位符（ JDBC 里 的 ? ），能防 SQL 注入。
+        ${xx} 是字符串直接拼接，有注入风险，只能用在列名、表名这类不能加引号的地方。
+    -->
+    <!--
+        动态 WHERE 条件抽成片段，给只有一个参数的 selectByCondition 用，XML 里直接写属性名（#{userId}）。
+        分页的 selectPageByCondition 有两个参数，用的是下面带 query. 前缀的 conditionWhereForPage。
+    -->
+    <sql id="conditionWhere">
+        <where>
+            deleted = 0
+            <if test="userId != null">
+                AND user_id = #{userId}
+            </if>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+            <if test="productName != null and productName != ''">
+                AND product_name LIKE CONCAT('%', #{productName}, '%')
+            </if>
+            <if test="minAmount != null">
+                AND amount &gt;= #{minAmount}
+            </if>
+            <if test="maxAmount != null">
+                AND amount &lt;= #{maxAmount}
+            </if>
+            <if test="beginTime != null">
+                AND created_at &gt;= #{beginTime}
+            </if>
+            <if test="endTime != null">
+                AND created_at &lt; #{endTime}
+            </if>
+        </where>
+    </sql>
+
+    <!--
+        和 conditionWhere 的【条件完全相同】，只是所有属性都加了 query. 前缀 —— 给有两个参数的 selectPageByCondition 用。
+        改筛选条件时这两个片段要一起改，保证"列表"和"分页"筛出来的范围一致。
+
+        【为什么要两份，不共用一个片段？】
+        selectPageByCondition(Page page, OrderQuery query) 有两个参数，Mapper 接口上加了 @Param("query")，
+        XML 里就必须写 query.userId 才找得到；而 selectByCondition 只有一个参数、没加 @Param，直接写 userId 就行。
+        两边的写法天生不一样，片段没法共用。正好把"单参数直接写属性名"和"多参数带前缀"两种写法对照着学。
+        （真实项目通常统一都加 @Param、共用一个片段，不会为了演示留两份。）
+    -->
+    <sql id="conditionWhereForPage">
+        <where>
+            deleted = 0
+            <if test="query.userId != null">
+                AND user_id = #{query.userId}
+            </if>
+            <if test="query.status != null">
+                AND status = #{query.status}
+            </if>
+            <if test="query.productName != null and query.productName != ''">
+                AND product_name LIKE CONCAT('%', #{query.productName}, '%')
+            </if>
+            <if test="query.minAmount != null">
+                AND amount &gt;= #{query.minAmount}
+            </if>
+            <if test="query.maxAmount != null">
+                AND amount &lt;= #{query.maxAmount}
+            </if>
+            <if test="query.beginTime != null">
+                AND created_at &gt;= #{query.beginTime}
+            </if>
+            <if test="query.endTime != null">
+                AND created_at &lt; #{query.endTime}
+            </if>
+        </where>
+    </sql>
+
+    <select id="selectByCondition" resultMap="orderResultMap">
+        SELECT
+            <include refid="baseColumns"/>
+        FROM ms_order
+        <include refid="conditionWhere"/>
+        ORDER BY id DESC
+    </select>
+
+    <!--
+        【1b】分页版：查的表、列、排序和上面一样，只是多了 IPage 参数，条件片段换成了带 query. 前缀的那份。
+        分页插件（MybatisPlusConfig 里注册）看到参数里有 IPage，就会自动加 COUNT 和 LIMIT。
+    -->
+    <select id="selectPageByCondition" resultMap="orderResultMap">
+        <!--
+            注意这里和上面不一样：Mapper 方法 selectPageByCondition(Page page, OrderQuery query) 有【两个】参数，
+            MyBatis 分不清 #{userId} 属于哪个，所以条件里要用"参数名.属性名"（query.userId）来访问。
+            而 selectByCondition 只有一个 OrderQuery 参数，可以直接写 #{userId}。
+            参数名 query 来自 Mapper 接口上的 @Param("query")。
+            （不能直接 <include refid="conditionWhere"/>，因为片段里写的是不带前缀的属性名）
+        -->
+        SELECT
+            <include refid="baseColumns"/>
+        FROM ms_order
+        <include refid="conditionWhereForPage"/>
+        ORDER BY id DESC
+    </select>
+
+    <!--
+        【2】IN 批量查询：<foreach>
+
+        collection = "@Param" 指定的名字
+        item       = 循环里每一项的变量名
+        open / close / separator = 拼出来是 ( 1 , 2 , 3 ) 的样子
+        最终 SQL：WHERE order_no IN ( ?, ?, ? )
+
+        注意：调用方必须保证 orderNos 非空。空集合会拼出 IN ()，是语法错误。
+    -->
+    <select id="selectByOrderNos" resultMap="orderResultMap">
+        SELECT
+            <include refid="baseColumns"/>
+        FROM ms_order
+        WHERE deleted = 0
+          AND order_no IN
+        <foreach collection="orderNos" item="no" open="(" separator="," close=")">
+            #{no}
+        </foreach>
+    </select>
+
+    <!--
+        【3】按用户统计：GROUP BY + 聚合函数，结果不是 Order 对象，而是专门的统计类
+
+        resultType 直接指向那个类。列用了别名（AS xxx），别名 = 类的属性名，这样自动映射就对了。
+        totalCount / totalAmount 统计的是全部订单（含已取消）；paidAmount 用 CASE WHEN 只累加已支付的。
+
+        【record 做 resultType 的坑】UserOrderStat 是 record，没有 setter，MyBatis 只能走"构造器自动映射"——
+        按名字把每一列喂给构造器的对应参数。它要求【列数 = 构造器参数个数】，差一个就抛：
+            Constructor auto-mapping failed. The constructor takes '6' arguments, but there are only '5' columns
+        username 这列 ms_order 表里没有（要靠 Feign 问 user 服务），所以这里用 NULL AS username 占位补齐第 6 列，
+        映射出来是 null，再由 OrderServiceImpl 填上真实用户名。
+    -->
+    <select id="selectUserOrderStats" resultType="com.ledger.mystudy.order.model.vo.UserOrderStat">
+        SELECT
+            user_id                                AS userId,
+            COUNT(*)                               AS totalCount,
+            SUM(amount)                            AS totalAmount,
+            SUM(CASE WHEN status = 1 THEN amount ELSE 0 END) AS paidAmount,
+            MAX(created_at)                        AS lastOrderTime,
+            NULL                                   AS username
+        FROM ms_order
+        WHERE deleted = 0
+        <if test="userIds != null and userIds.size() > 0">
+            AND user_id IN
+            <foreach collection="userIds" item="uid" open="(" separator="," close=")">
+                #{uid}
+            </foreach>
+        </if>
+        GROUP BY user_id
+        ORDER BY totalAmount DESC
+    </select>
+
+    <!--
+        【4】联表查询：这里故意【没有】JOIN ms_user。
+
+        微服务里 ms_user 表归 user 服务所有，order 服务的数据库账号按理连它都看不到。
+        订单要显示用户名，正确做法是：先查自己的订单，拿到 user_id 列表，
+        再通过 Feign 去 user 服务批量查用户名（见 OrderServiceImpl.loadUsernames）。
+        这也是为什么本项目所有 SQL 都只碰 ms_order 一张表。
+    -->
+
+    <!--
+        【5】更新：带条件，只更新符合条件的行
+
+        受影响行数作为方法返回值（int），Service 据此判断有没有更新成功。
+        updated_at 由数据库的 ON UPDATE CURRENT_TIMESTAMP 自动维护，SQL 里不用写。
+
+        WHERE 里的 user_id 是归属校验：只传 orderNo 的话，任何人知道订单号就能支付别人的订单。
+        userId 来自网关解析过的 X-User-Id，拼进 WHERE 后"不是你的订单"和"订单不存在"一样都返回 0 行。
+    -->
+    <update id="updateStatusByOrderNo">
+        UPDATE ms_order
+        SET status = #{status}
+        WHERE order_no = #{orderNo}
+          AND user_id = #{userId}
+          AND deleted = 0
+          AND status = #{expectedStatus}
+    </update>
+
+</mapper>
