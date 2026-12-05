@@ -1,0 +1,69 @@
+spring:
+  application:
+    name: ms-gateway
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:10.244.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:dev}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:biaoge666}
+    gateway:
+      discovery:
+        locator:
+          enabled: false      # 关掉"按服务名自动建路由"。只走下面手写的 routes，避免把内部服务无意暴露出去
+      routes:
+        # 路由 = "什么样的请求，转到哪个服务"。一条路由三部分：id、uri、predicates
+        - id: user-service
+          uri: lb://ms-user    # lb:// 表示负载均衡：去 Nacos 查 ms-user 的所有实例，挑一个转发
+          predicates:
+            - Path=/api/user/**,/api/auth/**   # 匹配这些路径的请求走这条路由
+          filters:
+            - StripPrefix=1     # 去掉第一段 /api：/api/auth/login -> /auth/login（user 服务里没有 /api 前缀）
+
+        - id: order-service
+          uri: lb://ms-order
+          predicates:
+            - Path=/api/order/**
+          filters:
+            - StripPrefix=1     # /api/order/my -> /order/my
+
+      # 跨域：浏览器直接调后端不同域名/端口时会先发 OPTIONS 预检请求，必须在网关统一处理
+      # （不能让预检请求被鉴权过滤器拦成 401，所以下面 default-filters 里加了 DedupeResponseHeader，
+      #   并且 CORS 配置放在 gateway.globalcors，优先级高于路由过滤器）
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+            allowCredentials: true
+            maxAge: 3600
+
+server:
+  port: 8080
+
+# JWT：密钥必须和 ms-user 服务完全一致，否则 user 签发的 token 网关验不过
+jwt:
+  secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}
+  expire-minutes: 120
+
+# 鉴权白名单：这些路径不需要 token
+gateway:
+  whitelist:
+    paths:
+      - /api/auth/login      # 登录
+      - /api/auth/register   # 注册
+    pathPrefixes:
+      - /doc.html            # 接口文档相关
+      - /v3/api-docs
+      - /swagger-ui
+      - /webjars
+      - /actuator            # 健康检查
+
+logging:
+  level:
+    com.ledger.mystudy: debug
+    # 看网关的路由匹配过程：每个请求匹配到了哪条路由、转发到了哪个地址
+    org.springframework.cloud.gateway: debug

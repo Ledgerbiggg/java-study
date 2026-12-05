@@ -1,0 +1,72 @@
+spring:
+  application:
+    name: ms-order                      # 注册到 Nacos 的服务名，网关按这个名字路由
+
+  autoconfigure:
+    # 排除 Boot 默认的数据源自动配置（原因见 ms-user 的 application.yml）
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:10.244.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:dev}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:biaoge666}
+    openfeign:
+      client:
+        config:
+          default:
+            connectTimeout: 2000       # 建立 HTTP 连接的超时（毫秒）
+            readTimeout: 3000          # 等对方返回数据的超时。调 user 服务超过 3 秒就放弃，走降级
+            loggerLevel: basic         # 打印 Feign 请求日志，学习时能看到它真的发了 HTTP 请求
+
+server:
+  port: 8082
+
+# 数据库配置
+mysql:
+  master:
+    address: ${MYSQL_ADDR:10.244.0.1}
+    port: 3306
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:biaoge666}
+    database: ${MYSQL_DATABASE:test}         # 学习专用表建在 test 库，不碰 ledger 等业务库
+
+    timeout: 5s
+    readTimeout: 5s
+    writeTimeout: 5s
+
+    maxIdleConns: 10
+    maxOpenConns: 100
+    connMaxLifetime: 1h
+    connMaxIdleTime: 10m
+
+# 注意：order 服务故意不配 jwt.secret —— 它不解析 token，鉴权统一在网关做。
+
+# MyBatis-Plus
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+# Swagger / OpenAPI 文档
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
+logging:
+  level:
+    com.ledger.mystudy: debug
+    # 看 Feign 发出的真实 HTTP 请求（方法、URL、状态码）
+    com.ledger.mystudy.order.client: debug
