@@ -7,9 +7,11 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * OpenAPI 文档信息。接口文档地址：
- *  - Swagger UI:  http://localhost:8080/swagger-ui.html
- *  - OpenAPI JSON: http://localhost:8080/v3/api-docs
+ * OpenAPI 文档信息。user / order 各有一份文档，地址：
+ *  - 直连服务：  http://localhost:8081/swagger-ui.html（user）、http://localhost:8082/swagger-ui.html（order）
+ *  - 经网关：    http://localhost:8080/docs/user/swagger-ui/index.html、http://localhost:8080/docs/order/swagger-ui/index.html
+ *    （网关自身不提供文档，这两条是 application.yml 里 user-docs / order-docs 路由转发过去的；
+ *      直接访问 http://localhost:8080/swagger-ui.html 是 404，那是单体时期的老地址）
  */
 @Configuration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)

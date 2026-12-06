@@ -34,6 +34,42 @@ spring:
               filters:
                 - StripPrefix=1     # /api/order/my -> /order/my
 
+            # ---- Swagger 接口文档经网关访问 ----
+            # 背景：单体项目时文档就在网关自己的 8080 上（/swagger-ui.html、/v3/api-docs）。
+            # 拆成微服务后文档跟着服务走，user / order 各有一份，网关自己没有（WebFlux，且 pom 排除了 springdoc）。
+            # 所以要走网关看文档，就得像业务接口一样配路由，并用路径里的服务名区分是哪一份：
+            #   http://localhost:8080/docs/user/swagger-ui/index.html   -> ms-user 的文档
+            #   http://localhost:8080/docs/order/swagger-ui/index.html  -> ms-order 的文档
+            #
+            # 【为什么路径是 swagger-ui/index.html 而不是 swagger-ui.html】
+            # swagger-ui.html 只是一个 302 跳转到 swagger-ui/index.html，跳转目标由服务按自己的视角拼出来，
+            # 经过网关会被指到错误的地址。直接访问 index.html 最稳。
+            #
+            # 【为什么路由要同时接住两种路径】
+            # Swagger UI 页面会用【相对路径】去请求两样东西：../v3/api-docs（接口数据）和 swagger-ui/*.js（静态资源）。
+            # 相对的是浏览器地址栏所在目录，所以访问 /docs/user/swagger-ui/index.html 时，
+            # 实际请求的是 /docs/user/v3/api-docs 和 /docs/user/swagger-ui/swagger-ui-bundle.js。
+            # 路由少了任何一个，页面就空白或一直转圈。
+            #
+            # 【坑：只放行不路由 = 404】
+            # 鉴权白名单里写了 /swagger-ui、/v3/api-docs，但之前没有对应的路由 —— 放行了，但没有任何路由接这个请求，照样 404。
+            # 白名单只决定"要不要 token"，路由才决定"转到哪去"，两件事都要做。
+            #
+            # RewritePath：把 /docs/user/xxx 改写成 /xxx 再转发，下游服务不需要知道自己被挂在了什么前缀下。
+            - id: user-docs
+              uri: lb://ms-user
+              predicates:
+                - Path=/docs/user/swagger-ui/**,/docs/user/v3/api-docs/**
+              filters:
+                - RewritePath=/docs/user/(?<segment>.*), /${segment}
+
+            - id: order-docs
+              uri: lb://ms-order
+              predicates:
+                - Path=/docs/order/swagger-ui/**,/docs/order/v3/api-docs/**
+              filters:
+                - RewritePath=/docs/order/(?<segment>.*), /${segment}
+
           # 跨域：浏览器直接调后端不同域名/端口时会先发 OPTIONS 预检请求，必须在网关统一处理
           # （不能让预检请求被鉴权过滤器拦成 401，所以下面 default-filters 里加了 DedupeResponseHeader，
           #   并且 CORS 配置放在 globalcors，优先级高于路由过滤器）
@@ -62,10 +98,9 @@ gateway:
       - /api/auth/register   # 注册
     pathPrefixes:
       - /api/demo           # 知识点演示接口，不需要登录
-      - /doc.html            # 接口文档相关
+      - /docs               # 接口文档（经网关访问 user / order 各自的 Swagger）
+      - /swagger-ui         # 旧的文档路径前缀，留着无害：网关已不直接提供文档，见 routes 里的 *-docs 路由
       - /v3/api-docs
-      - /swagger-ui
-      - /webjars
       - /actuator            # 健康检查
 
 logging:
