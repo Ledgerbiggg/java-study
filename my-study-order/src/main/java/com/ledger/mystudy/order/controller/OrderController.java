@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 订单接口。
@@ -80,7 +81,7 @@ public class OrderController {
     }
 
     // ------------------------------------------------------------------
-    // 下面 4 个接口对应 OrderMapper.xml 里的手写 SQL
+    // 下面 4 个接口对应 OrderMapper.xml 里的手写 SQL，最后 2 个是 Map 传参的对照演示
     // ------------------------------------------------------------------
 
     @Operation(summary = "按条件搜索我的订单",
@@ -134,5 +135,29 @@ public class OrderController {
             throw new BusinessException(4006, "支付失败：订单不存在、不是你的订单或不是待支付状态");
         }
         return Result.success(true);
+    }
+
+    // ------------------------------------------------------------------
+    // 【Map 传参】对照上面的 search：SQL 相同，条件容器换成 Map
+    // ------------------------------------------------------------------
+
+    @Operation(summary = "按条件搜索我的订单（Map 传参）",
+            description = "Map 传参演示：条件装在 Map 里交给 XML，不建专门的查询类。只能查自己的订单")
+    @GetMapping("/search-map")
+    public Result<List<OrderVO>> searchByMap(@RequestHeader(HEADER_USER_ID) Long userId,
+                                             @RequestParam(required = false) Integer status,
+                                             @RequestParam(required = false) List<Integer> statusList) {
+        log.info("[OrderController] searchByMap userId={} status={} statusList={}", userId, status, statusList);
+        return Result.success(orderService.searchByMap(userId, status, statusList));
+    }
+
+    @Operation(summary = "我的订单（Map 接结果）",
+            description = "resultType=map 演示：每行结果是一个 Map（列名 -> 值），不映射到实体类")
+    @GetMapping("/search-maps")
+    public Result<List<Map<String, Object>>> searchMaps(@RequestHeader(HEADER_USER_ID) Long userId,
+                                                        @RequestParam(required = false) Integer status,
+                                                        @RequestParam(required = false) Integer limit) {
+        log.info("[OrderController] searchMaps userId={} status={} limit={}", userId, status, limit);
+        return Result.success(orderService.searchMaps(userId, status, limit));
     }
 }

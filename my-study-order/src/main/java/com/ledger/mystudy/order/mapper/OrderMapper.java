@@ -11,6 +11,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 订单 Mapper。三种写法都在这里，从简单到复杂：
@@ -75,4 +76,27 @@ public interface OrderMapper extends BaseMapper<Order> {
      * 所以要用 @Param 给它起名，XML 里写 #{query.userId}。Page 参数不用加，分页插件是自己从参数列表里找到 IPage 的。
      */
     IPage<Order> selectPageByCondition(Page<Order> page, @Param("query") OrderQuery query);
+
+    // ==================================================================
+    // 【Map 传参】对照上面的 OrderQuery 写法
+    // ==================================================================
+
+    /**
+     * 【XML 写法 · Map 传参】条件装在 Map 里，key 对应 XML 里的 #{userId} / #{status} / #{statusList}。
+     *
+     * 和 selectByCondition 的区别只在"参数容器"：那边是 OrderQuery record，这边是 Map。
+     * XML 里直接写 key 名，用法和对象属性一样；key 不存在时取到 null，<if> 条件不成立、条件不拼上。
+     *
+     * 方法名故意不叫 selectByMap：那是 BaseMapper 自带方法（按"列名 = 值"等值查），别和它重名。
+     *
+     * 【坑】只有一个 Map 参数时不要加 @Param。加了之后 XML 里必须写 #{query.userId}（带前缀），
+     * 直接写 #{userId} 会报：BindingException: Parameter 'userId' not found.
+     */
+    List<Order> selectByConditionMap(Map<String, Object> params);
+
+    /**
+     * 【XML 写法 · Map 传参 + Map 接结果】条件用 Map 传、结果每行也是 Map（列名 -> 值）。
+     * userId / status 精确匹配，limit 限制返回条数。
+     */
+    List<Map<String, Object>> selectMapsByMap(Map<String, Object> params);
 }

@@ -1,6 +1,8 @@
 package com.ledger.mystudy.order.config;
 
 import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.autoconfigure.ConfigurationCustomizer;
+import com.baomidou.mybatisplus.extension.MybatisMapWrapperFactory;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.springframework.context.annotation.Bean;
@@ -24,5 +26,19 @@ public class MybatisPlusConfig {
         // 指定数据库类型，插件据此生成对应方言的分页语句（MySQL 用 LIMIT）
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.MYSQL));
         return interceptor;
+    }
+
+    /**
+     * 让 resultType="map" 的查询结果也做"下划线转驼峰"。
+     *
+     * 背景：yml 里的 map-underscore-to-camel-case: true 只对"映射到 Java 对象"生效，
+     * 查询结果如果是 Map（resultType="map"），默认 key 就是数据库原样的列名：order_no、product_name。
+     * 注册这个 ObjectWrapperFactory 后，key 会变成 orderNo、productName，和实体类的属性名保持一致。
+     *
+     * 对照 OrderMapper.xml 里的 selectMapsByMap：注释掉这个 Bean，返回的 key 就会退回 order_no / product_name。
+     */
+    @Bean
+    public ConfigurationCustomizer configurationCustomizer() {
+        return configuration -> configuration.setObjectWrapperFactory(new MybatisMapWrapperFactory());
     }
 }

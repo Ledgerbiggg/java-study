@@ -24,6 +24,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -164,6 +165,58 @@ public class OrderServiceImpl implements OrderService {
         }
         log.info("[pay] 支付成功 orderNo={}", orderNo);
         return true;
+    }
+
+    // ==================================================================
+    // 【Map 传参】和上面的 search 对照：SQL 一样，只是条件容器从 OrderQuery 换成了 Map
+    // ==================================================================
+
+    /**
+     * 条件装在 Map 里传给 XML（selectByConditionMap）。
+     *
+     * 关键点：没传的条件【不要 put 进 Map】，而不是 put 一个 null。
+     * XML 里 <if test="status != null"> 靠"key 不存在"或"值为 null"都能跳过，两种都不会拼条件，
+     * 但 Map 里留一堆 null 值容易在日志、调试时看花眼，习惯上只放有值的。
+     *
+     * statusList 演示 Map 里装集合：XML 用 <foreach collection="statusList"> 展开成 IN (?, ?, ?)。
+     */
+    @Override
+    public List<OrderVO> searchByMap(Long userId, Integer status, List<Integer> statusList) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("userId", userId);
+        if (status != null) {
+            params.put("status", status);
+        }
+        if (statusList != null && !statusList.isEmpty()) {
+            params.put("statusList", statusList);
+        }
+        log.debug("[searchByMap] params={}", params);
+        List<Order> orders = orderMapper.selectByConditionMap(params);
+        Map<Long, String> usernameMap = loadUsernames(orders);
+        return orders.stream()
+                .map(o -> toVO(o, usernameMap.get(o.getUserId())))
+                .toList();
+    }
+
+    /**
+     * Map 传参 + Map 接结果（selectMapsByMap）。
+     *
+     * 结果是 List<Map<String, Object>>，没有实体类，key 是列名（注册 MybatisMapWrapperFactory 后是驼峰）。
+     * 取值要手动强转，类型对不对编译期查不出来：amount 列是 decimal，拿到的是 BigDecimal；
+     * 写成 (Long) map.get("amount") 编译能过，运行时 ClassCastException。
+     */
+    @Override
+    public List<Map<String, Object>> searchMaps(Long userId, Integer status, Integer limit) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("userId", userId);
+        if (status != null) {
+            params.put("status", status);
+        }
+        if (limit != null) {
+            params.put("limit", limit);
+        }
+        log.debug("[searchMaps] params={}", params);
+        return orderMapper.selectMapsByMap(params);
     }
 
     // ==================================================================

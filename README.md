@@ -34,11 +34,11 @@ my-study/
 │   ├── config/AsyncConfig.java           # 【知识点】线程池 / @Async / @Scheduled
 │   └── demo/                             # 【知识点】演示接口 + 事件监听 / 定时任务 / 异步
 ├── my-study-order/    (8082, ms-order)   # 订单服务：下单 / 查订单，通过 Feign 调 user
-│   ├── mapper/OrderMapper.java          # 注解写法 + XML 写法都在这个接口里
-│   ├── resources/mapper/OrderMapper.xml # 手写 SQL：动态条件 / foreach / 聚合 / 分页
+│   ├── mapper/OrderMapper.java          # 注解写法 + XML 写法 + Map 传参写法都在这个接口里
+│   ├── resources/mapper/OrderMapper.xml # 手写 SQL：动态条件 / foreach / 聚合 / 分页 / Map 传参 / Map 接结果
 │   ├── model/query/OrderQuery.java      # 列表查询条件（record）
 │   ├── model/vo/                        # OrderVO / PageResult / UserOrderStat / UserVO
-│   └── config/MybatisPlusConfig.java    # 分页插件
+│   └── config/MybatisPlusConfig.java    # 分页插件 + Map 结果下划线转驼峰（MybatisMapWrapperFactory）
 ├── my-study-gateway/  (8080, ms-gateway) # 网关：路由转发 + JWT 统一鉴权 + 跨域
 ├── sql/ms_tables.sql               # 学习专用表 ms_user / ms_order + 测试账号（建在 test 库）
 └── deploy/nacos/docker-compose.yml  # Nacos 在 NAS 上的部署文件（副本）
@@ -125,19 +125,39 @@ JDBC URL 里固定带了 `useSSL=false&serverTimezone=Asia/Shanghai&characterEnc
 
 user 服务只有单表 CRUD，所以 `UserMapper` 保持空接口，用 `LambdaQueryWrapper` 就够了；复杂查询的写法全部放在 order 的 `OrderMapper.xml` 里演示。
 
-**`OrderMapper.xml` 里演示的 5 个写法**（文件内有逐行注释）：
+**`OrderMapper.xml` 里演示的 7 个写法**（文件内有逐行注释）：
 
 | XML 里的 id | 演示的点 | 对应接口 |
 |---|---|---|
-| `selectByCondition` | `<where>` + `<if>` 动态条件，`<sql>` 片段 + `<include>` 复用列 | `GET /order/search` |
+| `selectByCondition` | `<where>` + `<if>` 动态条件，参数是 record（`OrderQuery`） | `GET /order/search` |
 | `selectPageByCondition` | 分页插件：方法第一个参数传 `IPage`，自动加 `COUNT` 和 `LIMIT` | `GET /order/page` |
 | `selectByOrderNos` | `<foreach>` 拼 `IN (?, ?, ?)` | 未接接口，仅演示 |
 | `selectUserOrderStats` | `GROUP BY` + 聚合函数，`resultType` 映射到专门的 record | `GET /order/stats` |
+| `selectByConditionMap` | **Map 传参**：条件装在 `Map<String, Object>` 里，key 当属性名用 | `GET /order/search-map` |
+| `selectMapsByMap` | **Map 传参 + Map 接结果**：`resultType="map"`，每行是一个 Map | `GET /order/search-maps` |
 | `updateStatusByOrderNo` | 带前置条件的 `UPDATE`，用受影响行数判断成功与否 | `POST /order/{orderNo}/pay` |
 
 - `#{xx}` 是预编译占位符（JDBC 的 `?`），防 SQL 注入；`${xx}` 是字符串直接拼接，只能用在列名、表名这类不能加引号的地方。
 - 多个参数的 Mapper 方法必须用 `@Param` 起名，XML 里用 `参数名.属性名` 访问（见 `selectPageByCondition` 的 `#{query.userId}`）。只有一个对象参数时可以直接写属性名。
 - 分页插件 `PaginationInnerInterceptor` 在 `MybatisPlusConfig` 里注册，并且 **3.5.9 起要单独引 `mybatis-plus-jsqlparser` 依赖**，否则编译能过、请求分页接口时才报错。
+
+**Map 传参 vs 对象（record）传参**（`selectByConditionMap` 和 `selectByCondition` 是对照，SQL 完全一样）：
+
+| | 对象 `OrderQuery` | `Map<String, Object>` |
+|---|---|---|
+| Mapper 签名 | `selectByCondition(OrderQuery query)` | `selectByConditionMap(Map<String, Object> params)` |
+| XML 取值 | `#{userId}` | `#{userId}`（key 当属性名，写法相同） |
+| key 写错 | 编译期 / IDE 标红 | 运行到那行才发现，没拼上条件也不报错，只是查出来的数据变多 |
+| 加条件 | 改 record 定义 | 调用方随手 `put` |
+| Swagger 文档 | 能显示字段 | 没有结构，显示不出来 |
+
+- 用 Map 的场景：条件由调用方动态决定（管理后台自选筛选项）、条件跨多层传递不断累加。
+- 条件固定就用 record。本项目业务接口用 `OrderQuery`，Map 写法只做对照演示。
+- **只有一个 Map 参数时不要加 `@Param`**：加了 XML 里必须写 `#{query.userId}`，直接写 `#{userId}` 会报 `Parameter 'userId' not found`。
+- **别和 `BaseMapper` 自带方法重名**：`selectByMap` 是自带的（按"列名 = 值"等值查），所以自定义方法叫 `selectByConditionMap`。
+- 没传的条件不要 `put` 进 Map，而不是 `put` 一个 null。
+- `resultType="map"` 时 key 默认是**数据库原样列名**（`order_no`），yml 里的 `map-underscore-to-camel-case` 对 Map 结果不生效。想转驼峰要在 `MybatisPlusConfig` 里注册 `MybatisMapWrapperFactory`（它是 MyBatis-Plus 提供的，不是 Spring Boot 的 `ConfigurationCustomizer`，包名是 `com.baomidou.mybatisplus.autoconfigure`）。
+- Map 结果取值要手动强转，类型错了编译期查不出来：`amount` 列是 `decimal`，拿到的是 `BigDecimal`，写 `(Long) map.get("amount")` 运行时才抛 `ClassCastException`。
 
 **record 做 `resultType` 的坑**：`UserOrderStat` 是 record，没有 setter，MyBatis 走"构造器自动映射"，要求**结果集的列数 = record 的组件数**。`username` 这列 `ms_order` 表里没有（靠 Feign 取），所以 SQL 里用 `NULL AS username` 占位，否则报：
 ```
@@ -170,8 +190,10 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 | `GET /order/page` | 自己的订单分页。`current`（默认 1）、`size`（默认 10，最大 100）、可选 `status`、`productName` |
 | `GET /order/stats` | 自己的订单统计：总数、总金额、已支付金额、最近下单时间 |
 | `POST /order/{orderNo}/pay` | 支付。只能支付**自己的**、**待支付的**订单；重复支付或支付别人的订单返回 `4006` |
+| `GET /order/search-map` | **Map 传参**演示：条件装在 `Map` 里交给 XML，不建查询类。可选 `status`、`statusList`（逗号分隔如 `0,1`）。只能查自己的 |
+| `GET /order/search-maps` | **Map 接结果**演示：`resultType="map"`，每行是「列名 -> 值」。可选 `status`、`limit` |
 
-> `search` / `page` / `stats` / `pay` 的 `userId` 一律取自网关传来的 `X-User-Id`，前端传不了别人的 id，所以普通用户只能查到、操作自己的订单。真实系统里"管理员看全部订单"应另做 `/admin` 接口并校验角色。
+> `search` / `page` / `stats` / `pay` / `search-map` / `search-maps` 的 `userId` 一律取自网关传来的 `X-User-Id`，前端传不了别人的 id，所以普通用户只能查到、操作自己的订单。真实系统里"管理员看全部订单"应另做 `/admin` 接口并校验角色。
 
 #### 知识点演示接口（不需要登录）
 
@@ -216,14 +238,18 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 
 | 路径 | 转发到 | 转发后 |
 |---|---|---|
-| `/api/user/**`、`/api/auth/**` | `lb://ms-user` | `/user/1`、`/auth/login` |
+| `/api/user/**`、`/api/auth/**`、`/api/demo/**` | `lb://ms-user` | `/user/1`、`/auth/login`、`/demo/config` |
 | `/api/order/**` | `lb://ms-order` | `/order/my` |
+| `/docs/user/swagger-ui/**`、`/docs/user/v3/api-docs/**` | `lb://ms-user` | `/swagger-ui/index.html`、`/v3/api-docs` |
+| `/docs/order/swagger-ui/**`、`/docs/order/v3/api-docs/**` | `lb://ms-order` | 同上 |
 
-`lb://` 表示负载均衡：去 Nacos 查该服务的所有实例，挑一个转发。`StripPrefix=1` 去掉第一段 `/api`。`discovery.locator.enabled: false` 关掉"按服务名自动建路由"，只走手写的路由，避免把内部接口无意暴露。
+`lb://` 表示负载均衡：去 Nacos 查该服务的所有实例，挑一个转发。业务路由用 `StripPrefix=1` 去掉第一段 `/api`；文档路由用 `RewritePath` 去掉 `/docs/<服务名>` 前缀。`discovery.locator.enabled: false` 关掉"按服务名自动建路由"，只走手写的路由，避免把内部接口无意暴露。
+
+> **坑：白名单放行 ≠ 能访问**。`/v3/api-docs`、`/swagger-ui` 一直在鉴权白名单里，但拆微服务时没给它们配路由 —— 白名单只决定"要不要 token"，路由才决定"转到哪去"。结果是放行了却没人处理，访问 `http://localhost:8080/swagger-ui.html`（单体时期的老地址）一直是 404。两件事都要做。
 
 **鉴权**（`filter/AuthGlobalFilter.java`，`order = -100`，在路由转发之前执行）：
 
-1. 白名单路径直接放行（`/api/auth/login`、`/api/auth/register`、接口文档、actuator）
+1. 白名单路径直接放行（`/api/auth/login`、`/api/auth/register`、`/api/demo`、`/docs` 接口文档、`/actuator`）
 2. `OPTIONS` 预检请求一律放行——浏览器跨域时预检按规范不带 `Authorization`，拦了前端真正的请求就发不出去
 3. 没有 `Authorization: Bearer <token>` → 401「未登录，请先登录」
 4. 验签失败或过期 → 401「登录已过期，请重新登录」
@@ -256,12 +282,19 @@ JWT 用 jjwt 0.13.0，HS256。`sub` 放用户 id，另带一个 `username` claim
 
 ### 8. Swagger / OpenAPI
 
-`springdoc-openapi-starter-webmvc-ui` 2.8.17。user 和 order 各有一份文档，直接访问各自端口：
+`springdoc-openapi-starter-webmvc-ui` 2.8.17。user 和 order 各有一份文档（网关自己没有：它是 WebFlux，且 pom 里排除了 springdoc）。两种访问方式：
 
-- ms-user：<http://localhost:8081/swagger-ui.html>、<http://localhost:8081/v3/api-docs>
-- ms-order：<http://localhost:8082/swagger-ui.html>、<http://localhost:8082/v3/api-docs>
+| | ms-user | ms-order |
+|---|---|---|
+| 直连服务端口 | <http://localhost:8081/swagger-ui.html> | <http://localhost:8082/swagger-ui.html> |
+| 经网关 | <http://localhost:8080/docs/user/swagger-ui/index.html> | <http://localhost:8080/docs/order/swagger-ui/index.html> |
 
-启动完成后这两个地址会直接打印在控制台日志里（`StartupInfoLogger`）。网关没有文档（它是 WebFlux，且 pom 里排除了 springdoc）。
+对应的接口 JSON 把 `swagger-ui/index.html` 换成 `v3/api-docs` 即可。启动完成后直连地址会直接打印在控制台日志里（`StartupInfoLogger`）。
+
+- **`http://localhost:8080/swagger-ui.html` 打不开是正常的**：那是单体时期的老地址。拆微服务后文档跟着服务走，网关只做转发（见「网关」一节的 `user-docs` / `order-docs` 路由）。
+- **经网关时路径要写到 `swagger-ui/index.html`**，不能只到 `swagger-ui.html`：后者是一个 302 跳转，跳转目标由下游服务按自己的视角拼出来，经过网关会指错地方。
+- **经网关打开文档后点「Try it out」，请求不走网关**：文档里的 `servers` 是 springdoc 按下游服务视角生成的（`http://<本机IP>:8081` 这种），所以请求直连服务端口。本机能通，但需要登录的接口会返回 401「未登录（请求未经过网关）」——因为没有 `X-User-Id` 头。这是预期行为，不是 bug。
+- 鉴权白名单里放行的是 `/docs` 前缀。
 
 ### 9. 数据库随服务拆分
 
@@ -678,9 +711,13 @@ curl "http://localhost:8080/api/order/page?current=1&size=2" -H "Authorization: 
 curl http://localhost:8080/api/order/stats -H "Authorization: Bearer <token>"
 # 支付订单（把 <orderNo> 换成下单返回的 orderNo）
 curl -X POST http://localhost:8080/api/order/<orderNo>/pay -H "Authorization: Bearer <token>"
+# Map 传参：statusList 逗号分隔，XML 里用 <foreach> 展开成 IN (?, ?, ?)
+curl "http://localhost:8080/api/order/search-map?statusList=0,1" -H "Authorization: Bearer <token>"
+# Map 接结果：每行是一个 Map，key 是驼峰列名（MybatisMapWrapperFactory）
+curl "http://localhost:8080/api/order/search-maps?limit=2" -H "Authorization: Bearer <token>"
 ```
 
-> 调 `/order/search`、`/order/page`、`/order/stats` 时看 order 服务的控制台，`StdOutImpl` 会打印出生成的真实 SQL，能直观看到传了哪些条件、分页插件加的 `LIMIT`。
+> 调 `/order/search`、`/order/page`、`/order/stats`、`/order/search-map`、`/order/search-maps` 时看 order 服务的控制台，`StdOutImpl` 会打印出生成的真实 SQL，能直观看到传了哪些条件、分页插件加的 `LIMIT`。
 
 > Git Bash 里 curl 的 `-d` 直接写中文会按 GBK 发出去，服务端报 `Invalid UTF-8 start byte`。测中文把请求体写成 UTF-8 文件用 `--data-binary @file.json`。
 
@@ -706,6 +743,72 @@ PowerShell 切 JDK：`$env:JAVA_HOME = 'D:\Lan\jdk\jdk-25'`，或运行 `D:\Lan\
 ## 变更记录
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
+
+### 2026-12-06 — 修复 Swagger 经网关打不开（8080 一直 404）
+
+**现象**
+
+`http://localhost:8080/swagger-ui.html`、`http://localhost:8080/v3/api-docs` 返回 404；直连 8081 / 8082 的文档是正常的。
+
+**原因**
+
+单体改微服务时，文档从网关自己身上搬到了各服务里，但网关只在鉴权白名单里写了 `/swagger-ui`、`/v3/api-docs`，**没有配对应的路由**。白名单只决定"要不要 token"，路由才决定"转到哪去"，放行了却没人处理，所以 404。
+
+**新增**
+
+- 网关 `application.yml`：`user-docs`、`order-docs` 两条路由，用 `RewritePath` 去掉 `/docs/<服务名>` 前缀
+- 鉴权白名单 `pathPrefixes` 加 `/docs`
+
+**修改**
+
+- 网关白名单：删掉无用的 `/doc.html`（Knife4j 的路径，本项目没用）、`/webjars`（springdoc 2.x 不再用 webjars）
+- `OpenApiConfig` 注释：文档地址从老的 `localhost:8080/swagger-ui.html` 改为现在的直连 / 经网关两种
+- `README.md`：网关路由表、Swagger 一节、坑说明
+
+**验证**（用新打的网关 jar 在 18080 端口单独起了一份，通过 Nacos 转发到 IDEA 里正在运行的 user / order；没动 8080。验证完已停掉）
+
+- `/docs/user/swagger-ui/index.html` 200，`/docs/order/swagger-ui/index.html` 200
+- `/docs/user/v3/api-docs` 200，含 `/auth/login`、`/demo/*`；`/docs/order/v3/api-docs` 200，含 `/order/*` —— 两份文档各归各
+- 静态资源 `/docs/user/swagger-ui/swagger-ui-bundle.js`（1.5 MB）、`index.css` 均 200
+- `/docs/nope/v3/api-docs` 404（没有这个服务的路由，符合预期）
+- 文档里 `servers` 为 `http://192.168.1.8:8081`（下游服务视角），按它请求 `/demo/config` 返回 200
+- **已知取舍**：经网关打开文档后「Try it out」直连服务端口、不走网关，需要登录的接口会 401。学习项目可接受，没有改下游配置
+- **未做**：没有在浏览器里实际打开页面看渲染效果，只验证了页面 / JSON / 静态资源的 HTTP 状态和内容
+
+**生效方式**
+
+网关要**重启**才生效（yml 改动）。重启后访问 <http://localhost:8080/docs/user/swagger-ui/index.html>。
+
+### 2026-12-06 — Mapper 增加 Map 传参 / Map 接结果的 SQL 示例
+
+**新增**
+
+- `OrderMapper.xml`：`selectByConditionMap`（条件装在 `Map<String, Object>` 里，含 `<foreach>` 展开集合）、`selectMapsByMap`（`resultType="map"`，每行结果是 Map，带可选 `LIMIT`）
+- `OrderMapper`：上面两个 XML 对应的方法（`Map` 参数不加 `@Param`）
+- `MybatisPlusConfig`：注册 `ConfigurationCustomizer` + `MybatisMapWrapperFactory`，让 `resultType="map"` 的 key 也做下划线转驼峰
+- `OrderService` / `OrderServiceImpl`：`searchByMap`、`searchMaps`
+- 订单新接口：`GET /order/search-map`、`GET /order/search-maps`
+- `README.md`：MyBatis 一节补「Map 传参 vs 对象传参」对照表和踩坑说明，接口清单、快速验证同步更新
+
+**修改**
+
+- 无（只新增，没动原有方法）
+
+**验证**
+
+- `mvn -o -pl my-study-order -am -DskipTests compile` 成功，JDK 25
+- 用项目真实依赖（MyBatis 3.5.19 + MyBatis-Plus 3.5.19 + jsqlparser 5.4）+ 真实 `OrderMapper.xml` 连 `test` 库跑了一遍 SQL 层（只读，不占端口，不影响 IDEA 里运行的服务；临时程序跑完已删）：
+  - `selectByConditionMap`：传 `userId + statusList`、只传 `userId`、传空 Map 三种情况都正常返回，结果映射为 `Order` 对象
+  - `selectMapsByMap`：`limit=2` 生效；`amount` 值类型是 `java.math.BigDecimal`
+  - 驼峰开关对照：注册 `MybatisMapWrapperFactory` 时 key 为 `orderNo / productName / userId`，不注册时为 `order_no / product_name / user_id`
+  - 回归：原有 `selectByCondition`（record 参数）仍正常
+- **未做**：没有经过网关的 HTTP 端到端实测（8080 / 8082 被 IDEA 里运行的服务占用）。待重启 order 服务后在 IDEA 自测两个新接口
+
+**踩坑记录**
+
+1. `ConfigurationCustomizer` 不在 `spring-boot-autoconfigure` 里，MyBatis-Plus 3.5.19 自带一个同名的，包名 `com.baomidou.mybatisplus.autoconfigure`，引错包编译报"找不到符号"
+2. 自定义方法不能叫 `selectByMap`，那是 `BaseMapper` 自带方法（等值查询），重名会覆盖自带行为
+3. MyBatis-Plus 3.5.19 的分页插件要配 jsqlparser **5.x**，用 4.x 会在类加载时抛 `InstantiationError: net.sf.jsqlparser.statement.select.SelectItem`
 
 ### 2026-12-05 — 增加 Java / Spring 基础知识点示例
 

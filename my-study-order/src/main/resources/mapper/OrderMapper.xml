@@ -203,6 +203,78 @@
     -->
 
     <!--
+        【4b】Map 传参：Mapper 方法只有一个 Map 参数时，XML 里用 key 当属性名
+
+        和【1】的区别只是"参数容器"不同：【1】用 OrderQuery 这个 record，这里用 Map<String, Object>。
+        XML 的写法完全一样：#{userId}、<if test="status != null">，key 就相当于属性名。
+
+        注意方法名故意不叫 selectByMap —— 那是 BaseMapper 自带方法的名字（按"列名 = 值"等值查），
+        自定义方法不要和它重名，否则调用时分不清走的是自带逻辑还是你的 XML。
+
+        什么时候用 Map：
+          - 条件不是固定的，由调用方动态决定（比如管理后台"自己选筛选项"），专门建一个类不划算
+          - 条件要跨好几层方法传递、中途不断往里加，Map 随手 put 就行
+        什么时候别用 Map：
+          - 条件固定、字段明确 —— 用 record / 类，编译期能查错（写成 #{userIds} 会被 IDE 标红，Map 不会）
+          - 参数要给前端看、要生成文档 —— Map 没有结构，Swagger 显示不出来
+        本项目业务接口用的是 OrderQuery（见【1】），Map 写法在这里做对照演示。
+
+        【坑】只有一个 Map 参数时不要加 @Param。加了的话 XML 里就得写 #{query.userId} 这种带前缀的，
+              直接写 #{userId} 会报 Parameter 'userId' not found。
+    -->
+    <select id="selectByConditionMap" resultMap="orderResultMap">
+        SELECT
+            <include refid="baseColumns"/>
+        FROM ms_order
+        <where>
+            deleted = 0
+            <if test="userId != null">
+                AND user_id = #{userId}
+            </if>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+            <if test="statusList != null and statusList.size() > 0">
+                AND status IN
+                <foreach collection="statusList" item="s" open="(" separator="," close=")">
+                    #{s}
+                </foreach>
+            </if>
+        </where>
+        ORDER BY id DESC
+    </select>
+
+    <!--
+        【4c】Map 接结果：查出来的每一行是一个 Map（列名 -> 值），不映射到任何类
+
+        resultType="map" 是 MyBatis 内置别名，等价于 java.util.HashMap。
+        列名就是 key（id / order_no / user_id ...），没有实体类时用它最省事；
+        但取值要强转：map.get("amount") 拿到的是 Object，实际类型看 JDBC 驱动（decimal 列是 BigDecimal）。
+
+        【MyBatis-Plus 特有的坑】默认情况下 resultType="map" 不会做下划线转驼峰！
+        yml 里的 map-underscore-to-camel-case: true 只管"映射到 Java 对象"的情况，对 Map 结果不生效，
+        所以 key 是 product_name 而不是 productName。想让它转驼峰，注册 MybatisMapWrapperFactory（见 MybatisPlusConfig）。
+    -->
+    <select id="selectMapsByMap" resultType="map">
+        SELECT
+            <include refid="baseColumns"/>
+        FROM ms_order
+        <where>
+            deleted = 0
+            <if test="userId != null">
+                AND user_id = #{userId}
+            </if>
+            <if test="status != null">
+                AND status = #{status}
+            </if>
+        </where>
+        ORDER BY id DESC
+        <if test="limit != null">
+            LIMIT #{limit}
+        </if>
+    </select>
+
+    <!--
         【5】更新：带条件，只更新符合条件的行
 
         受影响行数作为方法返回值（int），Service 据此判断有没有更新成功。
