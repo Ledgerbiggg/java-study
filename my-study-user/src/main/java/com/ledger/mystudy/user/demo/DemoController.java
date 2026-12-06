@@ -3,6 +3,7 @@ package com.ledger.mystudy.user.demo;
 import com.ledger.mystudy.common.Result;
 import com.ledger.mystudy.user.config.AppProperties;
 import com.ledger.mystudy.user.config.BeanLifecycleConfig;
+import com.ledger.mystudy.user.config.DiConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
@@ -24,7 +25,7 @@ import java.util.concurrent.CompletableFuture;
  * 不是业务功能，纯粹为了"能动手试"。不需要 token（在网关白名单里），方便随时调。
  * 经网关访问：http://localhost:8080/api/demo/xxx  （网关去掉 /api 转给 ms-user 的 /demo/xxx）
  */
-@Tag(name = "Demo", description = "知识点演示：过滤器 / 拦截器 / AOP / 配置读取 / Bean 作用域 / 异步")
+@Tag(name = "Demo", description = "知识点演示：过滤器 / 拦截器 / AOP / 配置读取 / Bean 作用域 / 依赖注入 / 异步")
 @RestController
 @RequestMapping("/demo")
 public class DemoController {
@@ -49,16 +50,21 @@ public class DemoController {
 
     private final DemoListener demoListener;
 
+    /** 依赖注入演示：字段上用了 @Autowired / @Qualifier 的类，见 DiConfig.InjectService */
+    private final DiConfig.InjectService injectService;
+
     public DemoController(AppProperties appProperties,
                           Environment env,
                           BeanLifecycleConfig.SingletonCounter singletonCounter,
                           BeanLifecycleConfig.RequestScopedBean requestScopedBean,
-                          DemoListener demoListener) {
+                          DemoListener demoListener,
+                          DiConfig.InjectService injectService) {
         this.appProperties = appProperties;
         this.env = env;
         this.singletonCounter = singletonCounter;
         this.requestScopedBean = requestScopedBean;
         this.demoListener = demoListener;
+        this.injectService = injectService;
     }
 
     @Operation(summary = "看过滤器和拦截器的执行顺序",
@@ -112,6 +118,23 @@ public class DemoController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("result", result);
         data.put("耗时ms", System.currentTimeMillis() - start);
+        return Result.success(data);
+    }
+
+    @Operation(summary = "依赖注入：@Primary / @Qualifier / @Lazy / prototype",
+            description = "一个接口多个实现时注入哪个；懒加载什么时候创建；多例每次是否新对象")
+    @GetMapping("/di")
+    public Result<Map<String, Object>> di() {
+        var service = injectService;
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("默认注入(@Primary)", service.notifyByDefault("hello"));
+        data.put("指定名字(@Qualifier)", service.notifyBySms("hello"));
+        data.put("懒加载Bean创建于", service.touchLazy());
+        // 字段里注入的 prototype 只注入一次：多刷几次这个 id 不变。用 ObjectProvider 每次取才是新对象
+        data.put("字段里的prototype-id", service.prototypeInFieldId());
+        data.put("每次新取的prototype-id-1", service.newPrototypeId());
+        data.put("每次新取的prototype-id-2", service.newPrototypeId());
+        data.put("说明", "新取的两个 id 每次都不同；'字段里的'多刷几次接口也不变 -> 字段注入只发生一次");
         return Result.success(data);
     }
 

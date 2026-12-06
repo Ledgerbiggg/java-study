@@ -26,7 +26,9 @@ Spring Cloud 微服务学习项目。1 个公共模块 + 网关 + 用户服务 +
 | 9 | 参数校验 `@Valid` | `@NotBlank`、`@Min` 这些注解怎么用 | `user/controller/TestController`、`model/dto/RegisterRequest` | `POST /api/auth/register` 传空用户名 |
 | 10 | HTTP 接口常用注解 | `@RestController`、`@RequestBody`、`@PathVariable`... | 各 Controller | — |
 | 11 | 事务 `@Transactional` | 多条 SQL 要么全成功要么全回滚；什么时候会失效 | `UserServiceImpl.register`、`OrderServiceImpl.create` | — |
-| 12 | 依赖注入的三种写法 | 构造器注入 / 字段注入 / setter 注入 | `user/demo/DemoController` | — |
+| 12 | 依赖注入 | 构造器 / 字段 / setter 三种写法；`@Autowired`、`@Primary`、`@Qualifier`；单例、多例、懒加载 | `user/demo/DemoController`、`user/config/DiConfig` | `GET /api/demo/di` 多刷几次 |
+
+> 注解太多记不住？文末「常见注解速查」把项目里用到的每个注解都列了：干什么用的、写在哪个文件里。
 
 ### 微服务（第 2 组）
 
@@ -94,31 +96,43 @@ Spring Cloud 微服务学习项目。1 个公共模块 + 网关 + 用户服务 +
 
 按"一个请求从进来到出去"的顺序排。
 
+> 先认人：下面反复出现的这几个词，都是"处理请求的某一层"。
+>
+> | 词 | 中文 | 一句话 |
+> |---|---|---|
+> | Servlet | 服务端小程序 | Java 处理 HTTP 请求的基础规范，接收请求、写出响应 |
+> | Filter | 过滤器 | 请求进 Spring **之前**先过一遍，做编码、跨域、计时 |
+> | Interceptor | 拦截器 | 请求进 Controller **之前**拦一道，做登录校验、权限 |
+> | Controller | 控制器 | 接口本身，接收参数、调用 Service、返回 JSON |
+> | AOP | 面向切面编程 | 把"每个方法都要做的事"（打日志、开事务）抽出来集中写 |
+> | Service | 业务逻辑层 | 真正干活的地方：算价格、扣库存、发邮件 |
+> | Mapper | 数据访问接口 | 一个纯接口，方法对应 SQL，负责读写数据库 |
+
 ## 1. 一个请求的完整路径
 
 ```
 浏览器
   │
   ▼
-Tomcat（Servlet 容器）
+Tomcat（Servlet 容器，也就是负责接收 HTTP 请求、调度 Servlet 的服务器软件）
   │
   ▼
 ① Filter（过滤器）              common/web/LoggingFilter
   ▼
-DispatcherServlet（Spring MVC 的入口，一个 Servlet）
+DispatcherServlet（Spring MVC 的入口，一个 Servlet，负责把请求分发给对应的 Controller 方法）
   │
   ▼
-② Interceptor.preHandle        user/web/LoggingInterceptor
+② Interceptor.preHandle（拦截器的前置处理）        user/web/LoggingInterceptor
   ▼
-③ 参数解析 + 校验 @Valid
+③ 参数解析 + 校验 @Valid（把 JSON / 查询参数转成 Java 对象，并检查是否合法）
   ▼
-④ Controller                   接口方法
+④ Controller（控制器，接口方法）   接口方法
   ▼
-⑤ AOP 环绕                     common/aop/ServiceLogAspect
+⑤ AOP 环绕（切面包住 Service 方法）  common/aop/ServiceLogAspect
   ▼
-⑥ Service（@Transactional 在这里生效）
+⑥ Service（业务逻辑层，@Transactional 在这里生效）
   ▼
-⑦ Mapper → SQL → MySQL
+⑦ Mapper（数据访问接口）→ SQL → MySQL
   ▼
 原路返回：⑥ → ⑤ → ④ → ② Interceptor.postHandle → 渲染 JSON
         → ② Interceptor.afterCompletion → ① Filter → Tomcat → 浏览器
@@ -141,8 +155,8 @@ DispatcherServlet（Spring MVC 的入口，一个 Servlet）
 | | Filter 过滤器 | Interceptor 拦截器 |
 |---|---|---|
 | 属于 | Servlet 规范，Java Web 自带的 | Spring MVC 自己的 |
-| 位置 | `DispatcherServlet` **之前** | `DispatcherServlet` **之后** |
-| 知不知道会交给哪个接口 | 不知道 | 知道（`preHandle` 的 `handler` 参数就是 `HandlerMethod`） |
+| 位置 | `DispatcherServlet`（前端控制器，Spring MVC 的入口 Servlet）**之前** | `DispatcherServlet` **之后** |
+| 知不知道会交给哪个接口 | 不知道 | 知道（`preHandle` 的 `handler` 参数就是 `HandlerMethod`，即"要执行的那个 Controller 方法"的描述对象） |
 | 典型用途 | 编码、跨域、Spring Security、统计耗时 | 登录校验、权限、接口耗时 |
 | 怎么生效 | 加 `@Component` | **必须在 `WebMvcConfigurer.addInterceptors` 里注册** |
 
@@ -156,17 +170,22 @@ DispatcherServlet（Spring MVC 的入口，一个 Servlet）
 
 **最常见的坑**：写了拦截器类、加了 `@Component`，但忘了在 `WebMvcConfig` 里 `addInterceptor`，结果没反应。
 
-**`WebMvcConfigurer`**：想定制 Spring MVC（加拦截器、跨域、参数转换器）就实现这个接口。不要用 `WebMvcConfigurationSupport`，那个会完全接管配置，Jackson、静态资源等默认配置全部失效。
+**`WebMvcConfigurer`**：Spring MVC 的"定制接口"，想加拦截器、跨域、参数转换器就实现它。不要用 `WebMvcConfigurationSupport`，那个会完全接管配置，Jackson（Spring 默认的 JSON 处理库）、静态资源等默认配置全部失效。
 
 ## 3. AOP 切面
 
+**AOP**（Aspect Oriented Programming，面向切面编程）：把"每个方法都要做的事"（打日志、开事务、权限校验）从业务代码里抽出来，集中写在一个地方，运行时再自动"织"进去。业务方法一行不改。
+
 代码：`my-study-common/.../common/aop/ServiceLogAspect.java`
 
-| 术语 | 意思 |
-|---|---|
-| 切点 Pointcut | 切在哪里。`execution(* com.ledger.mystudy..service..*ServiceImpl.*(..))` |
-| 通知 Advice | 什么时候干。`@Before` 前 / `@After` 后 / `@Around` 环绕（最强，能决定要不要执行原方法） |
-| 切面 Aspect | 切点 + 通知，就是那个类 |
+| 术语 | 中文 | 意思 |
+|---|---|---|
+| 切点 Pointcut | 切在哪里 | `execution(* com.ledger.mystudy..service..*ServiceImpl.*(..))`，这是一个表达式，意思是"service 包下所有 `XxxServiceImpl` 类的所有方法" |
+| 通知 Advice | 什么时候干 | `@Before` 方法前 / `@After` 方法后 / `@Around` 环绕（最强，能决定要不要执行原方法） |
+| 切面 Aspect | 切点 + 通知 | 就是那个类 |
+| 连接点 JoinPoint | 被切的那个方法 | 代码里的 `ProceedingJoinPoint` 参数，能拿到方法名、参数值，`proceed()` = 执行原方法 |
+
+**代理**（Proxy）：Spring 不改你的类，而是运行时生成一个"包装对象"，外面套着切面逻辑，调用时先经过包装层。
 
 `@Around` 的固定写法：返回 `Object`，参数 `ProceedingJoinPoint`，抛 `Throwable`，中间 `pjp.proceed()` 是"执行原方法"。
 
@@ -186,13 +205,17 @@ DispatcherServlet（Spring MVC 的入口，一个 Servlet）
 
 代码：`my-study-user/.../user/config/AppProperties.java`
 
+**Bean**：交给 Spring 管理的 Java 对象。你不 `new`，Spring 创建并放在**容器**（IOC 容器，可以理解为一个装所有 Bean 的大 Map）里，用的时候注入给你。
+
 | 方式 | 写法 | 适合 |
 |---|---|---|
 | `@Value` | `@Value("${app.name:默认值}") private String name;` | 读单个值 |
 | `@ConfigurationProperties` | 一个类绑定一组配置，支持列表、嵌套对象 | 配置多的时候，**推荐** |
-| `Environment` | `env.getProperty("app.name")` | 编程式读取，少用 |
+| `Environment` | `env.getProperty("app.name")` | 编程式读取（写代码去查，而不是靠注解），少用 |
 
 调 `GET /api/demo/config` 能看到三种方式的结果一样。
+
+**record**：Java 16+ 的一种简写类，自动生成构造器、getter、`equals`。写法 `record AppProperties(String name, List<String> tags) {}`。它没有 setter，字段不可变。
 
 **坑**：record 写的配置类**不能加 `@Component`**。record 没有 setter，只能通过构造器绑定；加了 `@Component`，Spring 会把构造器参数当成"要注入的 Bean"去找，启动失败。正确做法：不加 `@Component`，在启动类上加 `@ConfigurationPropertiesScan("包名")`。
 
@@ -203,25 +226,25 @@ DispatcherServlet（Spring MVC 的入口，一个 Servlet）
 代码：`my-study-user/.../user/config/BeanLifecycleConfig.java`
 
 ```
-实例化（构造方法）
- → 属性注入（@Autowired / 构造器参数）
- → @PostConstruct
- → InitializingBean.afterPropertiesSet / init-method
- → BeanPostProcessor.postProcessAfterInitialization   ← AOP 代理在这里生成
+实例化（调构造方法，对象刚诞生，字段还没注入）
+ → 属性注入（@Autowired / 构造器参数，把依赖塞进字段）
+ → @PostConstruct（依赖都到位了，做初始化）
+ → InitializingBean.afterPropertiesSet / init-method（接口方式和配置方式的初始化，和 @PostConstruct 同类）
+ → BeanPostProcessor.postProcessAfterInitialization   ← 所有 Bean 创建后都会过这道"后处理"，AOP 代理就在这里生成
  → 使用中 ……
- → @PreDestroy
+ → @PreDestroy（销毁前清理，比如关连接）
  → DisposableBean.destroy / destroy-method            ← 容器关闭时
 ```
 
 - `@PostConstruct`：依赖都注入完了才执行。构造方法里 `@Autowired` 的字段还是 null，初始化逻辑放这里
 - 启动日志能看到顺序：`[Bean] DemoLifecycleBean 初始化完成（@PostConstruct）` 在 `start()（init-method）` 之前
 
-| 作用域 | 含义 |
-|---|---|
-| `singleton`（默认） | 整个容器一个实例，**所有请求共用** |
-| `prototype` | 每次 `getBean` 新建 |
-| `request` | 每个 HTTP 请求一个 |
-| `session` | 每个会话一个 |
+| 作用域 | 中文 | 含义 |
+|---|---|---|
+| `singleton`（默认） | 单例 | 整个容器一个实例，**所有请求共用** |
+| `prototype` | 多例 / 原型 | 每次 `getBean` 新建 |
+| `request` | 请求级 | 每个 HTTP 请求一个 |
+| `session` | 会话级 | 每个会话（一个用户在浏览器里的一串请求）一个 |
 
 因为是 singleton，**不要把请求相关的状态存成成员变量**，会有并发问题。
 
@@ -242,11 +265,16 @@ DispatcherServlet（Spring MVC 的入口，一个 Servlet）
 
 执行顺序：**先 core → 再排队 → 队列满了才加线程到 max → 还不够走拒绝策略**。不是先加线程再排队。
 
+**线程池**（Thread Pool）：预先建好一组线程放在那里，任务来了从池里拿一个线程去跑，跑完线程还回池子。避免每个任务都新开线程的开销，也限制了同时跑的数量。
+
+**异步**（Async）：调用方发起任务后不等它跑完，接着往下走；任务在另一个线程里跑。
+
 **`@Async`**：方法在线程池里跑，调用方不等。适合发邮件、写日志这类不用马上知道结果的事。
 
 - 要开启异步支持：`@EnableAsync`（本项目写在 `AsyncConfig` 类上，写在启动类上也行）
 - 必须从别的 Bean 调用才生效（同类内部 `this.method()` 不走代理）
 - 不指定线程池时默认是 `SimpleAsyncTaskExecutor`（每次新开线程，不是真线程池），所以要指定：`@Async("taskExecutor")`
+- 想拿到异步方法的返回值，方法返回 `CompletableFuture<T>`（一个"将来会有结果"的占位对象，调 `get()` 阻塞等结果）。见 `/demo/async-wait`
 
 调 `GET /api/demo/async`，日志里：
 
@@ -257,7 +285,9 @@ DispatcherServlet（Spring MVC 的入口，一个 Servlet）
 
 Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 
-**`@Scheduled`**：要用 `@EnableScheduling` 开启（本项目和 `@EnableAsync` 一起写在 `AsyncConfig` 上）。
+**`@Scheduled`**：定时任务。要用 `@EnableScheduling` 开启（本项目和 `@EnableAsync` 一起写在 `AsyncConfig` 上）。
+
+**cron 表达式**：一种描述"什么时候执行"的字符串格式。
 
 | 写法 | 含义 |
 |---|---|
@@ -265,9 +295,11 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 | `fixedDelay = 30000` | 上次**结束**后 30 秒再跑 |
 | `cron = "0 0 0 * * ?"` | 6 位：秒 分 时 日 月 周。这个是每天 0 点 |
 
-默认只有一个线程跑所有定时任务，一个卡住后面全延后，所以 `AsyncConfig` 里配了 `ThreadPoolTaskScheduler`。
+默认只有一个线程跑所有定时任务，一个卡住后面全延后，所以 `AsyncConfig` 里配了 `ThreadPoolTaskScheduler`（定时任务专用的线程池）。
 
 ## 7. 事件监听
+
+**事件监听**（Event Listener）：一个地方"发布事件"（喊一声"某事发生了"），关心这件事的地方"监听"并处理。发布方不用知道有谁在听，两边解耦。
 
 代码：`my-study-user/.../user/demo/DemoListener.java`
 
@@ -275,6 +307,8 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 |---|---|
 | `ApplicationReadyEvent` | 应用完全启动好，所有 Bean 就绪。"启动后做点什么"用它 |
 | `ApplicationStartedEvent` | 上下文刷新完成，比 Ready 早一点 |
+
+> **上下文**（ApplicationContext）：就是 Spring 容器本身，装着所有 Bean。"上下文刷新完成" = Bean 都创建完了。
 
 两种写法，效果一样：
 
@@ -293,7 +327,7 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 { "code": 200, "msg": "success", "data": { "id": 1, "username": "admin" } }
 ```
 
-`@RestControllerAdvice` + `@ExceptionHandler(异常类型)`：Controller 抛出的异常按类型匹配到对应方法，统一转成 `Result`。业务代码只管 `throw new BusinessException(4001, "...")`，不用每个接口都 try/catch。
+`@RestControllerAdvice`（全局异常处理类，所有 Controller 共用的"兜底") + `@ExceptionHandler(异常类型)`（这个方法处理哪种异常）：Controller 抛出的异常按类型匹配到对应方法，统一转成 `Result`。业务代码只管 `throw new BusinessException(4001, "...")`，不用每个接口都 try/catch。
 
 | 情况 | HTTP | code |
 |---|---|---|
@@ -318,7 +352,10 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 
 代码：`my-study-user/.../user/controller/TestController.java`、`model/dto/RegisterRequest.java`
 
-- 请求体上加 `@Valid`，字段上写 `@NotBlank`、`@NotNull`、`@Min`、`@Size`、`@Email` 等
+**参数校验**：前端传来的参数不一定合法（空用户名、负数金额），要在进业务逻辑前挡掉。写法是在字段上加校验注解，Spring 自动检查。
+
+- **DTO**（Data Transfer Object，数据传输对象）：专门用来接收前端参数 / 返回给前端的类，不直接当数据库实体用
+- 请求体参数上加 `@Valid`，字段上写 `@NotBlank`、`@NotNull`、`@Min`、`@Size`、`@Email` 等
 - 校验失败抛 `MethodArgumentNotValidException`，被全局异常处理器接住，返回所有不通过的原因拼成一句
 
 | 注解 | 含义 |
@@ -337,7 +374,7 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 | `@RestController` | 类 | `@Controller` + `@ResponseBody`，返回值直接写成 JSON |
 | `@RequestMapping("/order")` | 类 | 路径前缀 |
 | `@GetMapping` / `@PostMapping` / `@PutMapping` / `@DeleteMapping` | 方法 | 请求方式 + 路径 |
-| `@RequestBody` | 参数 | 整个请求体 JSON 反序列化成对象 |
+| `@RequestBody` | 参数 | 整个请求体 JSON 反序列化成对象（反序列化 = 把 JSON 文本转成 Java 对象） |
 | `@RequestParam` | 参数 | `?name=x&page=1` 查询参数 |
 | `@PathVariable` | 参数 | `/users/{id}` 路径里的变量 |
 | `@RequestHeader` | 参数 | 请求头，本项目用它拿网关传来的 `X-User-Id` |
@@ -345,16 +382,27 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 
 ## 11. 事务 `@Transactional`
 
+**事务**（Transaction）：一组 SQL 操作当成一个整体，要么全部成功，要么全部撤销（回滚）。经典例子：A 转账给 B，"扣 A 的钱"成功了但"加 B 的钱"失败，必须把扣掉的钱还回去。
+
 加在 service 方法上，方法内多条 SQL 要么全成功要么全回滚。
 
-- 默认只对 `RuntimeException` 回滚，受检异常（如 `IOException`）不回滚。想都要：`@Transactional(rollbackFor = Exception.class)`
+- **回滚**（Rollback）：撤销已经执行的 SQL，数据恢复到事务开始前
+- 默认只对 `RuntimeException` 回滚，受检异常（如 `IOException`，编译器强制你 try/catch 的那类）不回滚。想都要：`@Transactional(rollbackFor = Exception.class)`
 - **失效场景**：同一个类里 `this.a()` 调带注解的 `b()`（绕过代理）；方法不是 public；异常被自己 catch 掉没抛出去
-- 传播行为常见两种：`REQUIRED`（默认，有事务就加入，没有就新建）、`REQUIRES_NEW`（挂起当前事务，自己新开一个）
+- **传播行为**（Propagation）：一个事务方法调用另一个事务方法时，事务怎么延续。常见两种：`REQUIRED`（默认，有事务就加入，没有就新建）、`REQUIRES_NEW`（挂起当前事务，自己新开一个）
 - 本项目 `UserServiceImpl.register` / `OrderServiceImpl.create` 上有 `@Transactional`
 
-## 12. 依赖注入的三种写法
+## 12. 依赖注入
 
-代码：`my-study-user/.../user/demo/DemoController.java` 里都有
+**依赖注入**（DI，Dependency Injection）：你不自己 `new` 对象，只声明"我需要一个 `XxxService`"，Spring 容器把它塞给你。被塞进来的对象叫**依赖**，它怎么创建、是单例还是多例、什么时候创建，都由容器管。
+
+**控制反转**（IOC，Inversion of Control）：依赖注入背后的思想——对象的创建权从你手里"反转"给了容器。日常说的"IOC 容器"就是 Spring 容器。
+
+代码：`my-study-user/.../user/demo/DemoController.java`（构造器注入）、`my-study-user/.../user/config/DiConfig.java`（其他全部）
+
+调 `GET /api/demo/di` 多刷几次，对照下面各小节看返回值。
+
+### 12.1 三种注入写法
 
 | 写法 | 例子 | 评价 |
 |---|---|---|
@@ -362,7 +410,57 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 | 字段注入 | `@Autowired private XxxService s;` | 最短，但字段不能 final，测试时不好替换 |
 | setter 注入 | `@Autowired public void setXxx(...)` | 少用，适合可选依赖 |
 
-只有一个构造器时 `@Autowired` 可以省略，Spring 会自动用它。
+- 只有一个构造器时 `@Autowired` 可以省略，Spring 会自动用它
+- `@Resource`（JDK 自带，`jakarta.annotation.Resource`）和 `@Autowired` 类似，区别是 `@Resource` **先按名字**匹配、`@Autowired` **先按类型**匹配。本项目统一用 `@Autowired`
+
+### 12.2 一个接口多个实现，注入哪个：`@Primary` / `@Qualifier`
+
+`DiConfig` 里定义了 `Notifier` 接口和两个实现：`emailNotifier`、`smsNotifier`。
+
+| 想要 | 写法 | `/demo/di` 返回 |
+|---|---|---|
+| 默认挑一个 | 在某个 `@Bean` 上加 `@Primary`（本项目是邮件） | `邮件通知: hello` |
+| 精确指定 | `@Autowired @Qualifier("smsNotifier")`，名字 = `@Bean` 方法的名字 | `短信通知: hello` |
+
+不加 `@Primary` 也不加 `@Qualifier`，两个实现都不让，启动直接报 `NoUniqueBeanDefinitionException`（找到了多个候选，不知道选哪个）。
+
+### 12.3 懒加载 `@Lazy`
+
+| | 默认（不加 `@Lazy`） | 加 `@Lazy` |
+|---|---|---|
+| 什么时候创建 | 应用**启动时**就创建 | **第一次用到**才创建 |
+| 启动日志 | `[Bean] EagerBean 创建了` | 没有这一行 |
+| 什么时候用 | 绝大多数 Bean | 初始化很重（连外部服务、读大文件）但不一定每次都用到 |
+
+实测：启动完成 `10:46:26`，第一次调 `/demo/di` 时的 `10:46:31` 才出现 `[Bean] LazyBean 创建了`，之后多刷几次时间戳不变（只创建一次）。
+
+**坑：`@Lazy` 要写两处。** 只在 `@Bean` 方法上写不够，注入它的字段上也要写 `@Lazy`。实测只在 `@Bean` 上写时，启动日志里立刻出现 `[Bean] LazyBean 创建了`，懒加载形同虚设。
+
+加上字段上的 `@Lazy` 后，Spring 塞进字段的是一个**代理**（一个"占位对象"，只在被调用时才去创建真对象）。代理只拦截方法调用，所以状态必须通过 getter 读，直接读 `public` 字段拿到的是代理自己的字段，永远是 null——实测第一版就返回了 `LazyBean 创建于 null`。
+
+### 12.4 单例、多例、懒加载
+
+这三个词说的是 Bean 的**作用域**和**创建时机**，不是注入方式，别混：
+
+| 词 | 说的是 | 含义 | 默认 |
+|---|---|---|---|
+| 单例 `singleton` | 作用域 | 整个容器一个实例，所有请求共用 | **是** |
+| 多例 `prototype` | 作用域 | 每次**获取**都是新对象 | 否，要 `@Scope("prototype")` |
+| 懒加载 `@Lazy` | 创建时机 | 第一次用到才创建 | 否 |
+
+**坑 1：字段注入 prototype 只注入一次。** 单例的 `InjectService` 里 `@Autowired PrototypeBean`，这个字段在创建时被赋值一次之后就不再变了。实测多刷几次，`字段里的prototype-id` 一直是 `720c8f80`。想每次都拿新的，注入 `ObjectProvider<PrototypeBean>`（一个"按需获取器"），每次调 `getObject()` 才创建：`每次新取的prototype-id-1/2` 每次都不同。
+
+**坑 2：Spring 不管 prototype 的销毁。** 容器关闭时不会对 prototype Bean 调 `@PreDestroy`，它持有的资源（连接、文件句柄）要自己释放。
+
+### 12.5 字段注入 vs 构造器注入
+
+| | 字段注入 | 构造器注入 |
+|---|---|---|
+| 写法 | `@Autowired private XxxService s;` | `private final XxxService s;` + 构造器参数 |
+| 字段能不能 final | 不能 | 能 |
+| 脱离 Spring 用 | `new` 出来的对象字段全是 null | 传参就能 `new`，方便单元测试 |
+| 依赖数量 | 藏在字段里，多了也不觉得 | 参数太多时构造器很长，提醒你类太臃肿 |
+| 评价 | 老项目常见，要看得懂 | **新代码推荐** |
 
 ---
 
@@ -398,7 +496,11 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 
 ## 13. 服务注册与发现
 
-每个服务启动时把自己的「服务名 + IP:端口」登记到 Nacos。别人只按**服务名**找，不关心对方部署在哪台机器、几个实例。
+**微服务**：把一个大应用拆成多个独立的小服务（用户、订单各一个），各自运行、各自有数据库，通过 HTTP 互相调用。
+
+**服务注册与发现**：服务多了以后，IP 和端口会变（换机器、多开几个实例），调用方写死地址就不行。于是找一个"通讯录"（注册中心）：每个服务启动时去登记，调用时去查。
+
+每个服务启动时把自己的「服务名 + IP:端口」登记到 Nacos（阿里开源的注册中心）。别人只按**服务名**找，不关心对方部署在哪台机器、几个实例。
 
 - 服务名：各服务 yml 的 `spring.application.name`（`ms-user` / `ms-order` / `ms-gateway`）
 - Nacos 地址：`spring.cloud.nacos.discovery.server-addr`，部署在 NAS 上，控制台端口 8080
@@ -408,6 +510,8 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 
 ## 14. 网关：路由转发
 
+**网关**（Gateway）：所有外部请求的**唯一入口**。像小区门卫：看你要去哪栋楼（按路径），带你去（转发），顺便查证件（鉴权）。
+
 所有请求先进网关，网关按路径决定转给谁。配置在 `my-study-gateway/src/main/resources/application.yml` 的 `routes`：
 
 | 外部路径 | 转给 | 转发后（去掉第一段 `/api`） |
@@ -415,13 +519,17 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 | `/api/user/**`、`/api/auth/**`、`/api/demo/**` | `lb://ms-user` | `/user/1`、`/auth/login` |
 | `/api/order/**` | `lb://ms-order` | `/order/my` |
 
-`lb://` 表示负载均衡：去 Nacos 查该服务的所有实例，挑一个转发。`StripPrefix=1` 去掉第一段 `/api`。
+`lb://` 表示**负载均衡**（Load Balancing，一个服务有多个实例时挑一个处理，分摊压力）：去 Nacos 查该服务的所有实例，挑一个转发。`StripPrefix=1` 去掉第一段 `/api`。
 
 所以**走网关必须带 `/api` 前缀**：`localhost:8080/order/my` 是 404，`localhost:8080/api/order/my` 才对。
 
 > **坑：白名单放行 ≠ 能访问**。Swagger 文档地址曾经在鉴权白名单里，但没配路由，结果放行了却没人处理，一直 404。白名单只决定"要不要 token"，路由才决定"转到哪去"，两件事都要做。
 
 ## 15. 网关：统一鉴权
+
+**鉴权**（Authentication / Authorization）：确认"你是谁"（认证）和"你能不能做这件事"（授权）。本项目的鉴权 = 验 token 合法、没过期。
+
+**下游**（Downstream）：网关后面的业务服务（user、order）。相对地，浏览器叫上游。
 
 代码：`my-study-gateway/.../gateway/filter/AuthGlobalFilter.java`
 
@@ -438,6 +546,10 @@ Controller 在 Tomcat 的请求线程，任务在自己配的线程池里。
 **最经典的绕过漏洞**：转发前必须**先 remove 再 set** `X-User-Id`。不先删的话，客户端自己伪造一个同名头会出现两个，下游取到哪个不确定。
 
 ## 16. JWT 无状态登录
+
+**JWT**（JSON Web Token）：登录成功后发给前端的一串加密字符串。里面装着用户 id、过期时间，并用密钥签了名——改一个字签名就对不上。之后每个请求带上它，服务端不用查库、不用存会话就知道你是谁。
+
+**哈希**（Hash）：单向加密，原文密码 → 一串乱码，不可逆。数据库只存哈希，就算泄露也拿不到明文密码。
 
 代码：`my-study-common/.../common/JwtUtil.java`、`my-study-user/.../user/controller/AuthController.java`
 
@@ -456,6 +568,8 @@ POST /api/auth/login  →  user 服务校验密码  →  签发 token（含 user
 - 密码用 BCrypt 哈希后入库：同一个密码每次哈希结果都不一样（内置随机盐），校验用 `matches`，不能自己比字符串
 
 ## 17. OpenFeign 服务间调用
+
+**OpenFeign**（简称 Feign）：声明式 HTTP 客户端。你只写一个接口、标上注解说"这个方法发 GET 到 `/user/{id}`"，它帮你生成实现——拼 URL、发请求、把 JSON 转成对象，全包了。
 
 代码：`my-study-order/.../order/client/UserClient.java`
 
@@ -479,17 +593,21 @@ public interface UserClient {
 
 ## 18. 调用失败降级
 
+**降级**（Fallback）：依赖的东西不可用时，不报错、不卡死，退而求其次返回一个简化结果。比如拿不到用户名就显示 null，订单照常返回。
+
 代码：`OrderServiceImpl.fetchUsernameSafely`、`loadUsernamesByIds`
 
 订单已经落库了，拿用户名只是为了返回值好看。所以 user 服务连不上或超时时：记一条 warn 日志、`username` 返回 null，**订单照常返回**。
 
-不能让"user 服务挂了"导致"订单也查不了"，这种故障扩散叫**级联故障**。
+不能让"user 服务挂了"导致"订单也查不了"，这种故障扩散叫**级联故障**（一个坏了连累一串）。
 
 动手验证：停掉 user 服务，再调 `GET /api/order/my`，订单能查出来，只是 `username` 是 null。
 
 Feign 的超时配置在 order 的 yml：连接 2 秒、读 3 秒，超过就走降级。
 
 ## 19. N+1 问题
+
+**N+1 问题**：查一次列表（1 次查询）拿到 N 条记录，然后对每条记录再查一次相关的数据（N 次），总共 1 + N 次。记录越多越慢。
 
 代码：`OrderServiceImpl.loadUsernames`
 
@@ -509,7 +627,7 @@ Feign 的超时配置在 order 的 yml：连接 2 秒、读 3 秒，超过就走
 | 表 | 归属 | 说明 |
 |---|---|---|
 | `ms_user` | ms-user | 只 user 服务读写 |
-| `ms_order` | ms-order | 只存 `user_id`，**不冗余用户名** |
+| `ms_order` | ms-order | 只存 `user_id`，**不冗余用户名**（冗余 = 同一份数据存多份，用户名改了要改多处，容易不一致） |
 
 订单要显示用户名时由 order 通过 Feign 调 user 获取，而不是直接 JOIN `ms_user`。这是"一个服务只拥有自己的表"的最小演示——好处是各服务的表结构可以独立改，改了不影响别人。
 
@@ -517,27 +635,41 @@ Feign 的超时配置在 order 的 yml：连接 2 秒、读 3 秒，超过就走
 
 ## 21. 跨域 CORS
 
+**跨域**：网页在 `a.com`，却去请求 `b.com` 的接口。浏览器默认禁止（防止恶意网站偷你的登录信息），要后端明确说"允许"才行。**CORS**（Cross-Origin Resource Sharing）就是这套"后端声明谁可以跨域访问我"的机制。
+
+**同源**：协议、域名、端口三者完全相同。前端 `localhost:5173` 调后端 `localhost:8080`，端口不同，就是跨域。
+
 配置在 `gateway/application.yml` 的 `globalcors`：`allowedOriginPatterns: "*"` + `allowCredentials: true`。
 
-为什么要在网关统一处理：浏览器跨域时会先发一个 `OPTIONS` 预检请求"探路"，这个请求按规范不带 `Authorization` 头。如果预检被鉴权过滤器拦成 401，前端真正的请求根本发不出去。所以鉴权过滤器里对 `OPTIONS` 直接放行。
+为什么要在网关统一处理：浏览器跨域时会先发一个 `OPTIONS` **预检请求**（Preflight，"探路"请求，先问后端"我等下真正要发的请求你允许吗"），这个请求按规范不带 `Authorization` 头。如果预检被鉴权过滤器拦成 401，前端真正的请求根本发不出去。所以鉴权过滤器里对 `OPTIONS` 直接放行。
 
 ---
 
 # 第三组：MyBatis-Plus / SQL
 
+**MyBatis-Plus**（简称 MP）：MyBatis 的增强版。**MyBatis** 是把 Java 方法和 SQL 关联起来的框架（你写 SQL，它负责传参、把结果行转成 Java 对象）；MP 在它之上补了通用 CRUD（基本的增删改查）、分页插件、逻辑删除等，简单 SQL 都不用写。
+
 知识点全部集中在 `my-study-order/src/main/resources/mapper/OrderMapper.xml`，文件内有逐行注释。
+
+**ORM**（Object Relational Mapping，对象关系映射）：数据库的"一行"和 Java 的"一个对象"互相对应。表 `ms_order` 的一行 ↔ `Order` 类的一个实例，列 `order_no` ↔ 字段 `orderNo`。
 
 ## 22. 写 SQL 的三种方式
 
 | 方式 | 用在哪 | 什么时候用 |
 |---|---|---|
-| `BaseMapper` 自带方法 | `UserMapper`（空接口，继承 `BaseMapper<User>`） | 单表增删改查。配合 `LambdaQueryWrapper` 一行搞定 `WHERE id IN (...)` |
+| `BaseMapper` 自带方法 | `UserMapper`（空接口，继承 `BaseMapper<User>`） | 单表增删改查。配合 `LambdaQueryWrapper`（用 Java 代码拼 `WHERE` 条件的工具类）一行搞定 `WHERE id IN (...)` |
 | 注解 `@Select` 等 | `OrderMapper.countByUserAndStatus` | SQL 很短、没有动态逻辑 |
 | XML 映射文件 | `OrderMapper.xml` | 有 `<if>` 动态条件、`<foreach>`、`<sql>` 片段复用、聚合结果映射 |
 
-启动类上必须写 `@MapperScan("...mapper")`。Mapper 是纯接口，不指定扫描路径的话 Spring 不会为它创建 bean。
+**XML 映射文件**：把 SQL 写在专门的 XML 文件里，`<select id="方法名">` 对应 Mapper 接口的方法，MyBatis 运行时把它们关联起来。
+
+启动类上必须写 `@MapperScan("...mapper")`。Mapper 是纯接口，不指定扫描路径的话 Spring 不会为它创建 bean。MP 会通过动态代理（运行时生成接口的实现类）为它生成实现，你不用写实现类。
 
 ## 23. 动态 SQL：`<where>` + `<if>`
+
+**动态 SQL**：SQL 语句不是写死的，而是按"传了哪些参数"现拼。比如搜订单时用户可能只填状态、只填商品名、或者都填，对应的 `WHERE` 条件就不一样。
+
+**结果映射**（ResultMap）：数据库查出来的"一行数据"怎么填进 Java 对象的哪个字段。简单情况自动按名字对（`order_no` → `orderNo`），复杂情况（一对多、列名对不上）要手动写映射。
 
 ```xml
 <select id="selectByCondition" resultMap="orderResultMap">
@@ -562,13 +694,15 @@ Feign 的超时配置在 order 的 yml：连接 2 秒、读 3 秒，超过就走
 
 ## 24. 分页
 
+**分页**：数据太多一次不全给，按页返回。`LIMIT 偏移量, 条数`：`LIMIT 20, 10` = 跳过前 20 条，取 10 条（第 3 页，每页 10 条）。
+
 Mapper 方法第一个参数传 `IPage`：
 
 ```java
 IPage<Order> selectPageByCondition(Page<Order> page, @Param("query") OrderQuery query);
 ```
 
-分页插件（`MybatisPlusConfig` 里注册的 `PaginationInnerInterceptor`）看到参数里有 `IPage`，自动做两件事：先执行 `SELECT COUNT(*)` 查总数，再在原 SQL 后面拼 `LIMIT`。
+分页插件（`MybatisPlusConfig` 里注册的 `PaginationInnerInterceptor`，**拦截器** = MyBatis 执行 SQL 前先插一手改 SQL 的机制）看到参数里有 `IPage`，自动做两件事：先执行 `SELECT COUNT(*)` 查总数，再在原 SQL 后面拼 `LIMIT`。
 
 - 两个参数时 `query` 必须加 `@Param`，XML 里写 `#{query.userId}`。不加会报 `Parameter 'userId' not found`
 - **3.5.9 起要单独引 `mybatis-plus-jsqlparser` 依赖**，否则编译能过、请求分页接口时才报错
@@ -588,6 +722,8 @@ AND order_no IN
 
 ## 26. 聚合查询 + 结果映射
 
+**聚合查询**：把多行压成一行做统计。`GROUP BY user_id` = 按用户分组，每组算出订单数、总金额、最近下单时间。`COUNT` / `SUM` / `MAX` / `AVG` / `MIN` 都是**聚合函数**。
+
 ```xml
 <select id="selectUserOrderStats" resultType="com.ledger.mystudy.order.model.vo.UserOrderStat">
     SELECT
@@ -600,7 +736,7 @@ AND order_no IN
 </select>
 ```
 
-聚合结果不是一张表的某一行，不能复用 `Order` 实体，单独建一个 record 来接。SQL 里的列别名 = record 的组件名，MyBatis 靠名字自动映射。
+聚合结果不是一张表的某一行，不能复用 `Order` **实体**（Entity，和数据库表一一对应的类，一个对象 = 表里一行），单独建一个 record 来接。SQL 里的列别名 = record 的组件名，MyBatis 靠名字自动映射。
 
 **坑**：record 没有 setter，MyBatis 走"构造器自动映射"，要求**结果集的列数 = record 的组件数**，差一个就抛 `Constructor auto-mapping failed`。表里没有的列用 `NULL AS xxx` 占位补齐。
 
@@ -621,9 +757,10 @@ AND order_no IN
 
 ## 28. Map 接结果
 
-`resultType="map"`，每行结果是「列名 → 值」的 Map，不映射到任何类。没有实体类时最省事，但取值要手动强转。
+`resultType="map"`，每行结果是「列名 → 值」的 Map，不映射到任何类。没有实体类时最省事，但取值要手动**强转**（Cast，把 `Object` 转成具体类型，如 `(Long) map.get("x")`）。
 
 - **默认不转驼峰**：key 是数据库原样列名 `order_no`，yml 里的 `map-underscore-to-camel-case` 对 Map 结果不生效。想转驼峰要注册 `MybatisMapWrapperFactory`（`MybatisPlusConfig` 里）
+- **驼峰命名**（Camel Case）：`orderNo`、`userName` 这种"第一个词小写、后面每个词首字母大写"的写法，Java 的惯例；数据库惯例是下划线 `order_no`。所谓"转驼峰"就是两者互转。
 - **取值类型要自己保证**：`amount` 列是 `decimal`，拿到的是 `BigDecimal`。写成 `(Long) map.get("amount")` 编译能过，运行时才抛 `ClassCastException`
 
 ## 29. 带条件的 UPDATE
@@ -639,11 +776,13 @@ WHERE order_no = #{orderNo}
 
 受影响行数为 0 就代表三种情况之一，统一返回失败。
 
-**为什么不"先查出来再比较 userId"**：那是两条语句，中间订单可能被别人改掉。一条 `UPDATE` 自带条件，由数据库保证原子性。
+**为什么不"先查出来再比较 userId"**：那是两条语句，中间订单可能被别人改掉。一条 `UPDATE` 自带条件，由数据库保证**原子性**（Atomicity，操作要么完整做完、要么完全没做，中间不会被插队）。
 
 动手验证：对同一个订单调两次 `POST /api/order/{orderNo}/pay`，第二次返回 `4006`。
 
 ## 30. 逻辑删除
+
+**逻辑删除**（软删除）：不真删数据行，只打一个"已删除"标记，查询时自动过滤掉。对应的"物理删除"（`DELETE` 真删）数据找不回来。
 
 实体类加 `@TableLogic` 字段（本项目字段名 `deleted`，0 正常 / 1 已删），yml 里配 `logic-delete-field: deleted`。
 
@@ -651,23 +790,146 @@ WHERE order_no = #{orderNo}
 
 ## 31. `#{}` vs `${}`
 
+**预编译**（Prepared Statement）：先把 SQL 的骨架发给数据库编译好，值到时候单独填进去。填进去的值只会被当成"数据"，不会被当成 SQL 代码执行。
+
+**SQL 注入**（SQL Injection）：攻击者在输入框里填一段 SQL（比如密码框填 `' OR '1'='1`），如果后端是字符串拼接，这段就被当成 SQL 执行了，可能绕过登录、删表。
+
 | 写法 | 本质 | 用在哪 |
 |---|---|---|
-| `#{xx}` | 预编译占位符（JDBC 的 `?`），值不会被当成 SQL 解析 | **传值一律用它**，防 SQL 注入 |
+| `#{xx}` | 预编译占位符（JDBC 的 `?`，JDBC = Java 连数据库的标准接口），值不会被当成 SQL 解析 | **传值一律用它**，防 SQL 注入 |
 | `${xx}` | 字符串直接拼接 | 只能用在列名、表名这类不能加引号的地方 |
 
 ## 32. ORM 层的包结构
 
 `order/model/` 下四种类型，各管各的：
 
-| 包 | 放什么 | 例子 |
-|---|---|---|
-| `entity` | 和数据库表一一对应的类 | `Order` |
-| `dto` | 前端传进来的请求体 | `CreateOrderRequest` |
-| `vo` | 返回给前端的对象 | `OrderVO`、`PageResult` |
-| `query` | 查询条件 | `OrderQuery` |
+| 包 | 中文 | 放什么 | 例子 |
+|---|---|---|---|
+| `entity` | 实体 | 和数据库表一一对应的类 | `Order` |
+| `dto` | 数据传输对象 | 前端传进来的请求体 | `CreateOrderRequest` |
+| `vo` | 视图对象（View Object） | 返回给前端的对象 | `OrderVO`、`PageResult` |
+| `query` | 查询对象 | 查询条件 | `OrderQuery` |
 
 为什么不直接把 entity 返回给前端：entity 有 `deleted` 这种内部字段，不想暴露；而且表结构一改，前端拿到的格式就跟着变。中间隔一层 vo，两边可以独立改。
+
+---
+
+# 常见注解速查
+
+项目里用到的 Java 注解都在这张表里，按"写在什么位置"分组。只列项目里**真实用到**的，外加几个依赖注入里绕不开的（`@Resource`、setter 注入用的 `@Autowired`）。
+
+路径省略了公共前缀：`common/` = `my-study-common/src/main/java/com/ledger/mystudy/common/`，`user/`、`order/`、`gateway/` 同理。表中只写真正标了该注解的文件，只在注释里提到的不算。
+
+### 1. 声明 Bean（把类或对象交给 Spring 管理）
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@SpringBootApplication` | 启动类 | 三合一：`@SpringBootConfiguration`（这是个配置类）+ `@EnableAutoConfiguration`（按依赖自动装配）+ `@ComponentScan`（扫描本包及子包的组件）。项目入口 | 三个 `XxxApplication` |
+| `@ComponentScan` | 配置类 | 去哪些包找组件。`CommonAutoConfiguration` 用它扫描 common 包，并排除 `DataSourceConfig` | `common/CommonAutoConfiguration` |
+| `@Component` | 类 | 通用组件标记，被扫描到就注册为 Bean | `common/web/LoggingFilter`、`common/aop/ServiceLogAspect`、`common/StartupInfoLogger`、`user/config/WebMvcConfig`、`user/demo/DemoListener`、`user/web/LoggingInterceptor`、`order/config/FeignTokenRelayInterceptor`、`gateway/filter/AuthGlobalFilter` |
+| `@Service` | 类 | `@Component` 的别名，专用于业务逻辑层 | `user/service/impl/UserServiceImpl`、`order/service/impl/OrderServiceImpl` |
+| `@RestController` | 类 | `@Controller` + `@ResponseBody`，返回值直接写成 JSON | 各 Controller |
+| `@Configuration` | 类 | 配置类，里面用 `@Bean` 方法声明 Bean | `common/CommonAutoConfiguration`、`common/DataSourceConfig`、`common/JwtConfig`、`common/OpenApiConfig`、`user/config/*`、`order/config/MybatisPlusConfig` |
+| `@Bean` | 配置类的方法 | 方法的返回值注册为 Bean，名字默认 = 方法名。第三方类没法加 `@Component`，就用它 | `common/DataSourceConfig`、`common/JwtConfig`、`common/OpenApiConfig`、`user/config/AsyncConfig`、`user/config/BeanLifecycleConfig`、`user/config/DiConfig`、`order/config/MybatisPlusConfig` |
+| `@Scope("prototype")` / `@RequestScope` | `@Bean` 方法或类 | 改作用域：多例 / 每 HTTP 请求一个。默认 singleton | `user/config/DiConfig`、`user/config/BeanLifecycleConfig` |
+| `@Lazy` | `@Bean` 方法、注入点 | 懒加载：第一次用到才创建。两处都要写，见第 12 节 | `user/config/DiConfig` |
+| `@PostConstruct` / `@PreDestroy` | 方法 | 依赖注入完成后执行 / 容器关闭销毁前执行 | `user/config/BeanLifecycleConfig` |
+
+> 记法：`@Component` 加在**类**上，Spring 调构造器创建；`@Bean` 加在**方法**上，你在方法里 `new`，Spring 只负责把返回值登记成 Bean。`@Service`、`@RestController`、`@Configuration` 都自带 `@Component`。
+
+### 2. 依赖注入
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@Autowired` | 字段 / 构造器 / setter | 按类型找 Bean 注入。只有一个构造器时可省略 | `user/config/DiConfig` |
+| `@Qualifier("名字")` | 和 `@Autowired` 一起 | 多个候选时按名字精确指定，名字 = `@Bean` 方法名 | `user/config/DiConfig` |
+| `@Primary` | `@Bean` 方法 | 多个候选时默认选它 | `user/config/DiConfig` |
+| `@Resource` | 字段 | JDK 自带，和 `@Autowired` 类似，区别是先按名字匹配 | 本项目没用，了解即可 |
+| `ObjectProvider<T>` | 注入点的类型 | 不是注解。"按需获取器"，调 `getObject()` 才创建，适合拿 prototype | `user/config/DiConfig` |
+
+### 3. 读配置
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@Value("${key:默认值}")` | 字段 | 读单个配置项 | `user/demo/DemoController` |
+| `@ConfigurationProperties` | 类 / record | 把一组同前缀的配置绑成对象 | `common/MysqlProperties`、`common/JwtProperties`、`user/config/AppProperties`、`gateway/filter/WhitelistProperties` |
+| `@ConfigurationPropertiesScan` | 启动类 / 配置类 | 扫描并注册 `@ConfigurationProperties` 类，record 写法必须用它（不能加 `@Component`） | `user/UserApplication` |
+| `@EnableConfigurationProperties` | 配置类 | 手动注册指定的配置类，和本配置类同生共死 | `common/DataSourceConfig`、`common/JwtConfig` |
+| `@DefaultValue` | record 组件 | 配置项缺省时的默认值 | `common/MysqlProperties`、`user/config/AppProperties` |
+
+### 4. Web 接口
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@RequestMapping("/x")` | 类 / 方法 | 路径前缀 | 各 Controller、`order/client/UserClient` |
+| `@GetMapping` / `@PostMapping` | 方法 | GET / POST 请求 + 路径 | 各 Controller |
+| `@RequestBody` | 参数 | 整个请求体 JSON 反序列化成对象 | `user/controller/*`、`order/controller/OrderController` |
+| `@RequestParam` | 参数 | `?name=x` 查询参数 | `user/controller/*`、`order/controller/OrderController`、`order/client/UserClient` |
+| `@PathVariable` | 参数 | `/users/{id}` 路径变量 | `user/controller/UserController`、`user/demo/DemoController`、`order/controller/OrderController` |
+| `@RequestHeader` | 参数 | 读请求头，本项目用它拿网关传来的 `X-User-Id` | `order/controller/OrderController` |
+| `@DateTimeFormat` | 参数 | 指定日期参数的格式 | `order/controller/OrderController` |
+| `@Valid` | 参数 | 触发参数校验 | `user/controller/*`、`order/controller/OrderController` |
+| `@NotBlank` / `@NotNull` | 字段 | 字符串非空白 / 非 null | `user/model/dto/*`、`order/model/dto/CreateOrderRequest` |
+| `@Size(min, max)` | 字段 | 字符串长度或集合大小 | `user/model/dto/RegisterRequest` |
+| `@Pattern` | 字段 | 正则校验 | `user/model/dto/RegisterRequest` |
+| `@DecimalMin` | 字段 | 最小值，支持小数 | `order/model/dto/CreateOrderRequest` |
+| `@RestControllerAdvice` | 类 | 全局异常处理类，所有 Controller 抛的异常都先经过它 | `common/GlobalExceptionHandler` |
+| `@ExceptionHandler(X.class)` | 方法 | 指定这个方法处理哪种异常 | `common/GlobalExceptionHandler` |
+
+### 5. AOP / 事务
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@Aspect` | 类 | 声明一个切面 | `common/aop/ServiceLogAspect` |
+| `@Around` | 方法 | 环绕通知，包住原方法，决定要不要执行它 | `common/aop/ServiceLogAspect` |
+| `@Transactional` | Service 方法 | 开启事务，方法内 SQL 要么全成功要么全回滚 | `user/service/impl/UserServiceImpl`、`order/service/impl/OrderServiceImpl` |
+
+### 6. 异步 / 定时 / 事件
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@EnableAsync` | 配置类 | 开启异步支持 | `user/config/AsyncConfig` |
+| `@Async("线程池名")` | 方法 | 方法在线程池里跑，调用方不等 | `user/demo/DemoListener` |
+| `@EnableScheduling` | 配置类 | 开启定时任务支持 | `user/config/AsyncConfig` |
+| `@Scheduled(fixedRate=…)` | 方法 | 定时执行 | `user/demo/DemoListener` |
+| `@EventListener(XxxEvent.class)` | 方法 | 监听某个事件，事件发生时执行 | `user/demo/DemoListener` |
+| `@Order(数值)` | 类 | 多个同类组件的执行顺序，数值小的先 | `common/web/LoggingFilter` |
+
+### 7. MyBatis-Plus
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@MapperScan("包")` | 启动类 | 扫描 Mapper 接口并注册。Mapper 是纯接口，不扫描 Spring 不会为它创建 Bean | `user/UserApplication`、`order/OrderApplication` |
+| `@Mapper` | 接口 | 标记这是 Mapper | `user/mapper/UserMapper`、`order/mapper/OrderMapper` |
+| `@Select("SQL")` | Mapper 方法 | 直接在注解里写 SQL | `order/mapper/OrderMapper` |
+| `@Param("名字")` | Mapper 方法参数 | 给参数起名，XML 里用 `#{名字}` 引用 | `order/mapper/OrderMapper` |
+| `@TableName` | 实体类 | 对应的表名 | `user/model/entity/User`、`order/model/entity/Order` |
+| `@TableId` | 实体字段 | 主键 | 同上 |
+| `@TableLogic` | 实体字段 | 逻辑删除字段 | 同上 |
+
+### 8. 微服务
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@EnableDiscoveryClient` | 启动类 | 开启服务注册与发现（Nacos） | 三个 `XxxApplication` |
+| `@FeignClient(name = "服务名")` | 接口 | 声明一个 Feign 客户端，调用时自动发 HTTP 请求 | `order/client/UserClient` |
+| `@EnableFeignClients` | 启动类 | 开启 Feign，扫描 `@FeignClient` 接口 | `order/OrderApplication` |
+
+### 9. 条件装配 / 自动配置
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@ConditionalOnProperty(name, havingValue)` | 配置类 / `@Bean` 方法 | 配了某个配置项才生效 | `common/CommonAutoConfiguration`、`common/DataSourceConfig`、`common/JwtConfig` |
+| `@ConditionalOnWebApplication` | 配置类 | 是 Web 应用才生效 | `common/CommonAutoConfiguration` |
+| `@AutoConfigureBefore(X.class)` | 自动配置类 | 排在指定配置类之前处理 | `common/DataSourceConfig` |
+
+### 10. 接口文档（Swagger / OpenAPI）
+
+| 注解 | 用在哪 | 含义 | 代码在哪 |
+|---|---|---|---|
+| `@Tag(name = "…")` | Controller 类 | 文档里的分组名 | 各 Controller |
+| `@Operation(summary = "…")` | 接口方法 | 文档里的接口说明 | 各 Controller |
+| `@Schema(description = "…")` | 字段 / 类 | 文档里的字段说明 | `common/Result`、`user/model/vo/LoginVO` |
 
 ---
 
@@ -716,6 +978,7 @@ WHERE order_no = #{orderNo}
 | `GET /api/demo/scope` | Bean 作用域 |
 | `GET /api/demo/async` | 异步，接口立刻返回 |
 | `GET /api/demo/async-wait` | 异步并等待结果，阻塞 2 秒 |
+| `GET /api/demo/di` | 依赖注入：`@Primary` / `@Qualifier` / 懒加载 / 多例，多刷几次看 prototype id |
 | `GET /api/demo/users/abc` | 参数类型不对 → 400 |
 | `GET /api/demo/error/business` | 业务异常 → `code=4001` |
 | `GET /api/demo/error/boom` | 未知异常 → `code=500`，堆栈只在日志 |
@@ -787,6 +1050,51 @@ Nacos 地址、数据库账号密码等都可以用环境变量覆盖：`NACOS_A
 ## 变更记录
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
+
+### 2026-12-06 — 增加依赖注入演示 + README 术语解释与注解速查
+
+**为什么改**
+
+README 里到处是 Filter、Interceptor、AOP、Bean 这类英文术语，没接触过 Spring 的人看不懂；项目里用到的几十个注解散落在各处，没有一张能对照的表。另外依赖注入只有构造器注入一种写法，`@Autowired`、单例 / 多例、懒加载这些高频点项目里完全没有代码可看。
+
+**新增**
+
+- `user/config/DiConfig.java`：依赖注入的 5 种情况，对应新接口 `GET /demo/di`
+  - `@Lazy` 懒加载（对比 `EagerBean` 启动即创建）
+  - `Notifier` 接口两个实现，`@Primary` 定默认、`@Qualifier` 按名指定
+  - `@Scope("prototype")` 多例，对比"字段注入只注入一次"和"用 `ObjectProvider` 每次新取"
+  - `InjectService`：字段注入写法，和 `DemoController` 的构造器注入对照
+- `DemoController`：`GET /demo/di` 接口
+- `README.md`「常见注解速查」：项目里真实用到的注解全部列出，分 10 组（声明 Bean / 依赖注入 / 读配置 / Web 接口 / AOP 事务 / 异步定时事件 / MyBatis-Plus / 微服务 / 条件装配 / 接口文档），每条写明用在哪、含义、代码在哪个文件
+
+**修改**
+
+- `README.md`：全文给英文术语加中文解释。开头加一张「先认人」术语表（Servlet / Filter / Interceptor / Controller / AOP / Service / Mapper）；各知识点小节开头加术语说明（Bean、容器、代理、切点 / 通知 / 切面、线程池、事务、降级、N+1、CORS、ORM、动态 SQL、预编译、SQL 注入、逻辑删除等）；AOP 术语表补「连接点 JoinPoint」；作用域表加中文列；ORM 包结构表加中文列
+- `README.md`：第 12 节从「依赖注入的三种写法」扩成完整一章（12.1 三种写法 / 12.2 `@Primary` `@Qualifier` / 12.3 懒加载 / 12.4 单例多例懒加载的区别与两个坑 / 12.5 字段注入 vs 构造器注入）；总表、接口一览同步
+
+**验证**（用新打的 user jar 在 18081 端口单独起了一份，没动 IDEA 里的服务；验证完已停掉）
+
+- `mvn -o -pl my-study-user -am -DskipTests package` 成功，JDK 25
+- 启动日志 0 个 ERROR；`EagerBean` 启动即创建，`LazyBean` 在启动阶段创建 0 次
+- 第一次调 `/demo/di`：`LazyBean` 创建时间 `10:46:31`，晚于应用启动完成的 `10:46:26`（懒加载生效，第一次用才创建）；第二次调用时间戳不变（只创建一次）；日志里 `[Bean] LazyBean 创建了` 恰好 1 条
+- `@Primary` → `邮件通知: hello`；`@Qualifier("smsNotifier")` → `短信通知: hello`
+- 字段里注入的 prototype-id 两次调用都是 `720c8f80`；`ObjectProvider` 每次新取的 id 两次调用共 4 个，互不相同
+- README：所有表格各行竖线数一致；文档里提到的代码路径逐个确认存在
+- **未做**：经网关访问 `/api/demo/di` 没有实测（8080 被占用）。直连 18081 通过，网关已有 `/api/demo/**` 路由
+
+**生效方式**
+
+user 服务要**重启**才生效。IDEA 里重启 `UserApplication` 后访问 <http://localhost:8080/api/demo/di>。
+
+**验证中抓到并修掉的 2 个问题**
+
+1. `@Lazy` 只写在 `@Bean` 方法上不生效：字段注入它的单例 Bean 在启动阶段就把 LazyBean 创建出来了，日志里启动时就出现 `[Bean] LazyBean 创建了`。注入点（字段）上也要写 `@Lazy`，Spring 才会塞一个代理进去
+2. `LazyBean` 第一版用 `public` 字段暴露创建时间，接口返回 `LazyBean 创建于 null`。原因同 12 月 5 日的 `RequestScopedBean`：注入的是代理，代理只拦截方法调用，直接读字段读到的是代理自己的字段。改为 getter
+
+**说明**
+
+- 注解速查表里「代码在哪」只列真正标了该注解的文件。扫描时发现 `@Component`、`@Async`、`@Scheduled`、`@Transactional`、`@PreDestroy`、`@ComponentScan` 在多个文件里**只在注释中出现**，这些没算
+- `@Resource` 项目里没用，速查表里标了「了解即可」
 
 ### 2026-12-06 — README 重写成学习文档
 
