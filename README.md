@@ -60,6 +60,14 @@ Spring Cloud 微服务学习项目。1 个公共模块 + 网关 + 用户服务 +
 | 31 | `#{}` vs `${}` | 预编译防注入 vs 字符串拼接 | `OrderMapper.xml` | — |
 | 32 | ORM 层的包结构 | entity / dto / vo / query 各放什么 | `order/model/` | — |
 
+### Java 语言与常用类库（第 4 组）
+
+前三组是骨架，这一组是零件：写代码时天天要用、但和"请求怎么走"没关系的东西放这里，编号接着往下排。
+
+| # | 知识点 | 一句话 | 代码在哪 | 动手验证 |
+|---|---|---|---|---|
+| 33 | Stream 流 | 用"筛选 → 转换 → 收集"的流水线替代 for 循环；中间操作不执行，终端操作才触发 | `user/demo/StreamDemo`（教学专用，跑 `main` 看输出）、`order/service/impl/OrderServiceImpl` | 运行 `StreamDemo.main()`，控制台从左到右 5 步：字符串 → 字符串常用操作 → 数字 → 对象集合 → 一条规矩 |
+
 ### 还没做的（以后可以补）
 
 下面这些都是面试和实战里的高频点，目前项目里**完全没有**。按「做起来要不要装新东西」分了两组，建议先做第一组。
@@ -814,6 +822,169 @@ WHERE order_no = #{orderNo}
 
 ---
 
+# 第四组：Java 语言与常用类库
+
+这一组不按"请求怎么走"排，按"写代码时天天要用的东西"排。
+
+## 33. Stream 流
+
+**Stream**（流）：把"遍历集合 + if 判断 + 塞进新集合"这套命令式写法，换成一条声明式的流水线。原来 5 行 for 循环干的事，现在一行链式调用。
+
+```java
+orders.stream()                          // ① 数据源：集合变成流
+      .filter(o -> o.getStatus() == 0)    // ② 中间操作：筛选、转换，可以串很多个
+      .map(o -> o.getOrderNo())
+      .toList();                         // ③ 终端操作：收尾，必须有、且只能有一个
+```
+
+| 部分 | 常见方法 | 特点 |
+|---|---|---|
+| 中间操作 | `filter` `map` `distinct` `sorted` `limit` `skip` `flatMap` `peek` | 返回的还是 Stream，可以接着链；**写在这里不等于执行了** |
+| 终端操作 | `toList` `collect` `count` `anyMatch` `allMatch` `findFirst` `reduce` `forEach` | 返回具体结果；**只有它会触发整条链跑起来** |
+
+**惰性求值**（lazy evaluation）：中间操作只是"记下要做什么"，不真跑。下面这行一行日志都不会打印，因为没有终端操作：
+
+```java
+orders.stream().map(o -> { log.info("转 VO"); return toVO(o, null); });   // 白写
+```
+
+调试 Stream 时"怎么什么日志都没有"，先数一下是不是漏了终端操作。
+
+代码：`user/demo/StreamDemo.java`（**就一个文件，跑 `main` 直接看输出**：字符串 → 字符串常用操作 → 数字 → 对象集合 → 一条规矩，**先看这个**）、`order/service/impl/OrderServiceImpl.java`、`common/GlobalExceptionHandler.java`、`gateway/filter/WhitelistProperties.java`
+
+| 位置 | 写法 | 在干什么 |
+|---|---|---|
+| `listByUser` | `orders.stream().map(o -> toVO(o, username)).toList()` | 实体列表转 VO 列表，最常见的用法 |
+| `search` / `page` | `.map(o -> toVO(o, usernameMap.get(...)))` | 边转换边从 Map 补字段（配合第 19 点的批量查询） |
+| `statsByUser` | `.map(s -> new UserOrderStat(...))` | record 不可变，只想改一个字段也得新建一份 |
+| `loadUsernames` | `.map(Order::getUserId).distinct().toList()` | `::` 是**方法引用**，`Order::getUserId` 等价于 `o -> o.getUserId()` |
+| `loadUsernamesByIds` | `.filter(...).collect(Collectors.toMap(...))` | 列表转 Map，注意下面第 3 条坑 |
+| `GlobalExceptionHandler` | `.map(...).filter(...).collect(Collectors.joining("; "))` | 把多个字段的校验错误拼成一句话 |
+| `WhitelistProperties` | `paths.stream().anyMatch(p -> p.equals(path))` | 判断"有没有一个满足"，直接返回 boolean |
+
+同一个 `loadUsernames` 的循环写法对照。这里顺带一个真实差别：`distinct` 内部用 `HashSet`，去重是 O(n)；而循环版每次 `contains` 都在 `ArrayList` 里从头找，整体是 O(n²)，1000 条就要比 50 万次：
+
+```java
+// 不用 Stream
+List<Long> userIds = new ArrayList<>();
+for (Order o : orders) {
+    if (!userIds.contains(o.getUserId())) {   // 每次都从头扫一遍
+        userIds.add(o.getUserId());
+    }
+}
+
+// 用 Stream
+List<Long> userIds = orders.stream().map(Order::getUserId).distinct().toList();
+```
+
+### 自己跑一遍（先做这个，不用起服务）
+
+`user/demo/StreamDemo.java` 就一个文件，**跑 `main` 就能看到全部输出**：IDEA 里点 `main` 左边的绿色三角 → Run 'StreamDemo.main()'，Run 窗口里就是结果。命令行也行：
+
+```bash
+java -cp my-study-user/target/classes com.ledger.mystudy.user.demo.StreamDemo
+```
+
+顺序是循序渐进的，一步只加一个新概念：
+
+| 步骤 | 方法 | 讲什么 |
+|---|---|---|
+| 1 | `step1_字符串流最基础` | 同一件事：`for + if` 怎么写、流怎么写，结果一模一样 |
+| 2 | `step2_字符串常用操作` | `filter` / `map` / `distinct` / `sorted` / `limit` / `skip` / `count` / `anyMatch` / `joining`，每行都打印结果 |
+| 3 | `step3_数字流` | 求和、最大、平均；金额为什么不能用 `double` |
+| 4 | `step4_对象集合` | 换成订单对象，写法跟字符串一模一样；`groupingBy` 就是 `GROUP BY` |
+| 5 | `step5_一条规矩` | 一条流只能用一次，第二次 `count()` 报什么错 |
+
+**为什么先拿字符串开刀**：字符串最熟，"筛选、转换、排序"一看就懂，不会被实体类那 30 个字段劝退。等第 4 步换成订单，代码结构一个字都没变，只是条件从 `n -> n.startsWith("张")` 变成 `o -> o.userId() == 1`。
+
+实际输出节选（JDK 25 跑出来的原文，直接抄的）：
+
+```text
+========== 第 2 步  字符串常用操作（每行都能单独用） ==========
+数据：[张三, 李四, 王五, 赵六, 张三丰]
+filter 只要姓张的      -> [张三, 张三丰]
+map 每个名字几个字      -> [2, 2, 2, 2, 3]
+distinct 去重           -> [张三, 李四, 王五, 赵六, 张三丰]
+sorted 字典序           -> [张三, 张三丰, 李四, 王五, 赵六]
+limit 取前 2 个         -> [张三, 李四]
+skip 跳过前 2 个        -> [王五, 赵六, 张三丰]
+count 一共几个          -> 5
+anyMatch 有姓张的吗     -> true
+allMatch 都姓张吗       -> false
+joining 拼起来          -> 【张三、李四、王五、赵六、张三丰】
+串起来 filter+distinct+sorted -> [张三, 张三丰, 李四, 王五, 赵六]
+```
+
+`map` 那行 `[2, 2, 2, 2, 3]` 值得多看一眼：进去 5 个名字，出来 5 个数字——**个数不变、类型变了**。这就是 `map` 和 `filter` 的根本区别：`filter` 只会让元素变少，`map` 一对一换掉每个元素。
+
+```text
+========== 第 3 步  数字流：求和 / 最大 / 平均 / 金额精度 ==========
+数据：[3, 1, 4, 1, 5, 9, 2, 6]
+sum 求和        -> 31
+max 最大值      -> 9
+average 平均    -> 3.875
+IntStream.range(1,5) 造 1~4 -> [1, 2, 3, 4]
+
+金额为什么不能用 double：
+    double 逐个相加 0.1+0.2+0.3 -> 0.6000000000000001    <- 多了个尾巴
+    BigDecimal 逐个相加         -> 0.6
+```
+
+注意这里必须用 `reduce` 逐个加。用 `mapToDouble(...).sum()` 反而看不出问题，因为 `DoubleStream.sum()` 内部做了补偿求和，误差被它盖住了——别被它骗了。
+
+```text
+========== 第 4 步  对象集合（订单），写法跟字符串一模一样 ==========
+数据：4 条订单，2 个用户，"遮光窗帘"出现两次（故意留的重复）
+filter 只要 1 号用户的单 -> [遮光窗帘, 纱帘]
+map 取出产品名这一列    -> [遮光窗帘, 纱帘, 遮光窗帘, 罗马杆]
+groupingBy 按用户求和   -> {1=196.50, 2=168.40}
+toMap 产品 -> 金额      -> {罗马杆=39.90, 纱帘=68.00, 遮光窗帘=128.50}
+总金额                  -> 364.90
+```
+
+`groupingBy` 就是 SQL 的 `GROUP BY`：
+
+```java
+// GROUP BY userId, SUM(amount)
+orders.stream().collect(Collectors.groupingBy(
+        Order::userId,                                     // 按什么分组
+        TreeMap::new,                                      // 结果 Map 用 TreeMap，key 有序
+        Collectors.reducing(BigDecimal.ZERO, Order::amount, BigDecimal::add)));  // 组内求和
+```
+
+第二个参数不传就是 `HashMap`，key 顺序随机；第三个参数是"这一组拿到之后干什么"——`counting()` 数个数、`reducing(...)` 求和。
+
+`toMap` 那行之所以要传第三个参数 `(a, b) -> a`，就是因为"遮光窗帘"出现了两次；不写直接抛 `Duplicate key`。
+
+```text
+========== 第 5 步  一条流只能用一次 ==========
+第一次 count -> 2
+第二次 count -> 报错：stream has already been operated upon or closed
+```
+
+`parallelStream` 共用公共线程池、漏了终端操作 `map` 一次都不执行这两条没放进演示代码，想看原文去本节末尾"五个必踩的坑"里的第 4、5 条。
+
+### 五个必踩的坑
+
+1. **一个流只能消费一次**。`Stream s = list.stream(); s.count(); s.count();` 第二次抛 `IllegalStateException: stream has already been operated upon or closed`。
+2. **`toList()` 返回不可变列表**。往里 `add` 抛 `UnsupportedOperationException`；想要可变结果用 `collect(Collectors.toCollection(ArrayList::new))`。
+3. **`Collectors.toMap` 遇到重复 key 直接抛异常**。所以 `loadUsernamesByIds` 传了第三个参数 `(a, b) -> a`（重复时留先来的）；另外 **value 为 null 会抛 NPE**，所以前面先用 `filter` 把 `id` / `username` 为空的记录滤掉。
+4. **`parallelStream` 不要随手用**。它默认共用 JVM 里那个公共线程池（`ForkJoinPool.commonPool`），里面做数据库查询、HTTP 调用这类阻塞操作会把别的并行任务一起拖住；数据量小的时候并行反而更慢，线程调度比计算还贵。
+5. **不要在流里改外部变量**。`forEach` 里往外层 `list.add(...)` 是反模式：并行时线程不安全，读代码的人也不知道这个 list 从哪冒出来的。要"收集"就用 `collect`。
+
+### 什么时候不要用
+
+Stream 不是"比 for 高级"，是另一种表达方式。这几种情况老老实实写循环：
+
+- 中途要 `break` / `continue`（流里没有，只能用 `takeWhile` 这类间接手段）
+- 需要下标 `i`（`map` 只给你元素，不给你位置）
+- 只是把集合里的对象改一改、不动结构（`forEach` + setter 更直白）
+- 极其紧密的性能敏感循环（每层流水线都要额外创建对象）
+
+动手验证：先运行 `StreamDemo.main()` 把 5 步输出从头看一遍，再回头看业务代码——`GET /api/order/search` 触发 `search` 里的 `map`（顺手看 AOP 打的耗时）、`GET /api/order/stats` 触发 `statsByUser`、`POST /api/auth/register` 传空用户名看 `GlobalExceptionHandler` 用 `joining` 拼出来的报错信息。
+
+---
+
 # 常见注解速查
 
 项目里用到的 Java 注解都在这张表里，按"写在什么位置"分组。只列项目里**真实用到**的，外加几个依赖注入里绕不开的（`@Resource`、setter 注入用的 `@Autowired`）。
@@ -982,6 +1153,7 @@ WHERE order_no = #{orderNo}
 | `GET /api/demo/users/abc` | 参数类型不对 → 400 |
 | `GET /api/demo/error/business` | 业务异常 → `code=4001` |
 | `GET /api/demo/error/boom` | 未知异常 → `code=500`，堆栈只在日志 |
+| — | Stream 演示不是接口，直接跑 `StreamDemo.main()` 看控制台输出 |
 
 ## 怎么运行
 
@@ -1050,6 +1222,33 @@ Nacos 地址、数据库账号密码等都可以用环境变量覆盖：`NACOS_A
 ## 变更记录
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
+
+### 2026-12-07 — 增加 Stream 流知识点（第 33 条）+ 教学演示接口
+
+**为什么改**
+
+Stream 在项目里到处都是（`OrderServiceImpl` 里几乎每个方法都有 `.stream().map(...).toList()`），但 README 三个组里没有一节讲它。看代码时容易把链式调用当成语法糖，不知道"中间操作不执行、终端操作才触发"，也不知道 `Collectors.toMap` 有几个必须处理掉的坑。而且这些用法都埋在业务方法里，想动手试一个操作得先造一堆数据。
+
+**新增**
+
+- `my-study-user` 的 `demo` 包新增 **一个** 文件 `StreamDemo.java`（纯教学，不碰业务）：
+  - 只有一个 `main`，IDEA 里直接 Run 就能看到全部输出（不用起服务、不用调接口、不用登录）
+  - 5 步循序渐进，一步只加一个新概念：字符串最基础（`for + if` 与流的对照）→ 字符串常用操作（`filter` / `map` / `distinct` / `sorted` / `limit` / `skip` / `count` / `anyMatch` / `joining`，每行打印结果）→ 数字流与金额精度（`0.6000000000000001` vs `0.6`）→ 对象集合（换成订单，写法不变，`groupingBy` = `GROUP BY`）→ 一条流只能用一次
+  - 中途返工两次，都是为了降低理解成本：一开始是 8 条假订单 + 6 节注释 + 4 个接口（还拆成了两个文件），用户反馈"两个文件看不过来""看不到输出""一上来就是对象集合太抽象"，于是合并成单文件、去掉接口、改成 `main` 打印、从字符串起步
+- README：
+  - 「能学到什么」加第 4 组「Java 语言与常用类库」表格（第 33 条）
+  - 正文加 `# 第四组` → `## 33. Stream 流`：三段结构 + 惰性求值、项目里 7 处真实用法、`distinct` 与 `list.contains` 的复杂度差别、五个坑、什么场景不该用
+  - 「自己跑一遍」小节：4 个接口的实际返回 JSON（`1516` vs `1517.90`、`Duplicate key 遮光窗帘`、坑 5 的 `0`）
+  - 接口一览补 4 行
+- 编号从 33 起，**不重排**前三组已有的 1-32（避免全文交叉引用失效）
+
+**验证**
+
+`./mvnw -o -q -pl my-study-user -am compile` 通过；用 jshell 直接调 `StreamDemo` 六个方法，返回值和注释描述一致（`IllegalStateException: stream has already been operated upon or closed`、`IllegalStateException: Duplicate key 遮光窗帘`、`NullPointerException`、`0.6000000000000001` vs `0.6`、`ForkJoinPool.commonPool-worker-*`）。
+
+**没动**
+
+- 没有改任何业务代码、Mapper、SQL，也没有新增依赖
 
 ### 2026-12-06 — 增加依赖注入演示 + README 术语解释与注解速查
 
