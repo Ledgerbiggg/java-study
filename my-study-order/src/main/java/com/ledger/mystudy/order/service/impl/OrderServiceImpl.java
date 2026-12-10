@@ -64,13 +64,17 @@ public class OrderServiceImpl implements OrderService {
 
         // new 出来的 Order 现在所有字段都是 null，下面几行把前端传的值 + 自己生成的值一个个填进去
         Order order = new Order();
+        // 订单号自己生成（不是前端传的），规则见下面的 generateOrderNo()
         order.setOrderNo(generateOrderNo());
+        // 下单人是网关从 token 里解析出来、放进 X-User-Id 请求头的那个 id，不是前端传的（防冒充）
         order.setUserId(userId);
+        // 商品名直接用前端传的
         order.setProductName(req.productName());
         // 实体类里 amount 是 BigDecimal，请求里是 Double，类型不一样必须转一下
         order.setAmount(BigDecimal.valueOf(req.amount()));
         // 新订单一律是"待支付"
         order.setStatus(STATUS_UNPAID);
+        // deleted = 0 表示"没被逻辑删除"。之后调用 MyBatis-Plus 的删除方法不会真删行，而是把它改成 1
         order.setDeleted(0);
         // BaseMapper 自带的插入方法，生成的 SQL 里只包含不是 null 的字段。
         // 插入后 order.getId() 就有值了：MyBatis-Plus 会把数据库自增出来的主键回填进对象
@@ -80,6 +84,7 @@ public class OrderServiceImpl implements OrderService {
 
         // 订单已经落库了，这一步只是"为了返回值好看"去拿用户名，失败不影响下单成功
         String username = fetchUsernameSafely(userId);
+        // 把入库后的 Order 和查到的用户名包成 VO 返回给 Controller
         return toVO(order, username);
     }
 
@@ -107,6 +112,7 @@ public class OrderServiceImpl implements OrderService {
             // 抛业务异常 -> 被全局异常处理器接住 -> 前端收到 {code:4005, msg:"订单不存在"}
             throw new BusinessException(4005, "订单不存在");
         }
+        // 先问 user 服务拿这单的下单人用户名（失败返回 null），再把 Order 和用户名一起包成 VO
         return toVO(order, fetchUsernameSafely(order.getUserId()));
     }
 
@@ -121,10 +127,12 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public List<OrderVO> search(OrderQuery query) {
         log.debug("[search] query={}", query);
+        // 调的是 XML 里手写的 selectByCondition：动态 SQL，传了几个条件就拼几个
         List<Order> orders = orderMapper.selectByCondition(query);
         // usernameMap：userId -> 用户名。查一次放在 Map 里，下面每条订单按自己的 userId 去取
         Map<Long, String> usernameMap = loadUsernames(orders);
         // usernameMap.get(...) 取不到（user 服务挂了）会得到 null，订单照常返回，只是不显示用户名
+        // lambda 里的 o 是当前这条订单，toVO 把它和查到的用户名包成给前端看的 OrderVO
         return orders.stream()
                 .map(o -> toVO(o, usernameMap.get(o.getUserId())))
                 .toList();
@@ -137,7 +145,9 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public PageResult<OrderVO> page(long current, long size, OrderQuery query) {
         // 页码最小 1、每页最多 100，防止前端传 current=0 或 size=100000 把库拖垮
+        // Math.max(a, b) 取两者中大的：current 传 0 或负数时取 1
         current = Math.max(current, 1);
+        // Math.min(a, b) 取两者中小的：size 传 100000 时取 100；再套一层 max(…, 1) 保证最小是 1（传 0 时取 1）
         size = Math.max(1, Math.min(size, 100));
         log.debug("[page] current={} size={} query={}", current, size, query);
 
@@ -248,6 +258,7 @@ public class OrderServiceImpl implements OrderService {
         log.debug("[searchByMap] params={}", params);
         // 把条件袋交给 XML 里的 selectByConditionMap（方法名 = <select id>）。只有一个 Map 参数，所以 XML 里能直接写 #{userId}
         List<Order> orders = orderMapper.selectByConditionMap(params);
+        // 和 search 一样：先把这批订单涉及的用户名一次查出来，得到 userId -> 用户名 的 Map
         Map<Long, String> usernameMap = loadUsernames(orders);
         // 和上面 search 的最后一步一样：先批量查用户名，再把 List<Order> 转成 List<OrderVO>
         return orders.stream()
@@ -276,6 +287,7 @@ public class OrderServiceImpl implements OrderService {
         if (limit != null) {
             params.put("limit", limit);
         }
+        // 把条件袋整个打出来，排查时看看到底带了哪些条件
         log.debug("[searchMaps] params={}", params);
         // 返回值不转 VO：Mapper 查出来的是 List<Map<列名, 值>>，原样返回，演示"没有实体类时数据长什么样"
         return orderMapper.selectMapsByMap(params);
@@ -324,11 +336,13 @@ public class OrderServiceImpl implements OrderService {
         }
         // 把订单里的 userId 抽出来，distinct() 去重，toList() 收成 List<Long>
         List<Long> userIds = orders.stream().map(Order::getUserId).distinct().toList();
+        // 去重后的 id 列表交给下面那个方法，一次 HTTP 请求批量查回来
         return loadUsernamesByIds(userIds);
     }
 
     /** 一批 userId：调 ms-user 的批量接口一次拿回用户名，返回 userId -> username 的映射 */
     private Map<Long, String> loadUsernamesByIds(List<Long> userIds) {
+        // 和上面 loadUsernames 一样：没有要查的 id 就直接返回空 Map，不发这次 HTTP 请求
         if (userIds == null || userIds.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -371,6 +385,8 @@ public class OrderServiceImpl implements OrderService {
 
     /** 把数据库实体 Order 转成返回给前端的 OrderVO（少暴露 updated_at、deleted 这些内部字段） */
     private OrderVO toVO(Order o, String username) {
+        // OrderVO 是 record，没有 setter，只能用 new 一次性把 8 个字段按顺序传进去。
+        // 前 3 个（id、orderNo、userId）和后 4 个从实体 Order 上取；第 4 个 username 是外面查好传进来的（Order 表里没有用户名）
         return new OrderVO(o.getId(), o.getOrderNo(), o.getUserId(), username,
                 o.getProductName(), o.getAmount(), o.getStatus(), o.getCreatedAt());
     }

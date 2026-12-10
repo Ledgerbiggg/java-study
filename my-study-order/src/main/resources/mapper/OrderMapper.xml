@@ -116,6 +116,7 @@
     -->
     <sql id="conditionWhereForPage">
         <where>
+            <!-- 固定的逻辑删除条件，含义同上面 conditionWhere -->
             deleted = 0
             <if test="query.userId != null">
                 AND user_id = #{query.userId}
@@ -191,6 +192,7 @@
         SELECT
             <include refid="baseColumns"/>
         FROM ms_order
+        <!-- 手写 SQL 要自己带上逻辑删除条件：只查没被删的订单 -->
         WHERE deleted = 0
           AND order_no IN
         <foreach collection="orderNos" item="no" open="(" separator="," close=")">
@@ -300,6 +302,7 @@
         SELECT
             <include refid="baseColumns"/>
         FROM ms_order
+        <!-- 条件部分和 selectByConditionMap 一样，只是少了 statusList：<where> 去掉多余的 AND，没传的条件不拼 -->
         <where>
             deleted = 0
             <if test="userId != null">
@@ -310,6 +313,7 @@
             </if>
         </where>
         ORDER BY id DESC
+        <!-- limit 是整个 SQL 的最后一句话，所以放在 ORDER BY 后面而不是 <where> 里。传了才拼 LIMIT ? -->
         <if test="limit != null">
             LIMIT #{limit}
         </if>

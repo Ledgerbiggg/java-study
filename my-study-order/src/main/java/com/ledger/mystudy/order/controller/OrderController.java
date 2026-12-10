@@ -79,8 +79,11 @@ public class OrderController {
 
     @Operation(summary = "我的订单", description = "查当前登录用户的全部订单")
     @GetMapping("/my")
+    // @RequestHeader(HEADER_USER_ID) Long userId：和 create 一样，从请求头 X-User-Id 取当前用户 id
     public Result<List<OrderVO>> myOrders(@RequestHeader(HEADER_USER_ID) Long userId) {
+        // 只打 userId 不打别的：这个接口没有别的参数
         log.info("[OrderController] myOrders userId={}", userId);
+        // 把网关给的 userId 交给 service 去查，查出来的是 List<OrderVO>，直接包装进 Result
         return Result.success(orderService.listByUser(userId));
     }
 
@@ -89,6 +92,7 @@ public class OrderController {
     // @PathVariable：把路径里 {id} 那一段取出来转成 Long。例如请求 /order/5，id 就是 5
     public Result<OrderVO> getById(@PathVariable Long id) {
         log.info("[OrderController] getById id={}", id);
+        // service 查不到时抛业务异常（不会返回 null），所以这里不用判空
         return Result.success(orderService.getById(id));
     }
 
@@ -121,6 +125,7 @@ public class OrderController {
                                         @RequestParam(required = false)
                                         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime) {
         // userId 强制用网关传来的，前端没有机会传别人的 id
+        // OrderQuery 是专门装查询条件的 record（7 个字段和上面的参数一一对应），交给 service 再传给 XML
         OrderQuery query = new OrderQuery(userId, status, productName, minAmount, maxAmount, beginTime, endTime);
         log.info("[OrderController] search {}", query);
         return Result.success(orderService.search(query));
@@ -143,12 +148,14 @@ public class OrderController {
         // 分页接口只支持按状态、商品名筛，所以后面 4 个条件（金额区间、时间区间）直接传 null = 不筛
         OrderQuery query = new OrderQuery(userId, status, productName, null, null, null, null);
         log.info("[OrderController] page current={} size={} {}", current, size, query);
+        // current / size 是页码和每页条数，query 是筛选条件，分开传给 service
         return Result.success(orderService.page(current, size, query));
     }
 
     @Operation(summary = "我的订单统计",
             description = "GROUP BY + 聚合函数演示：我的订单总数、总金额、已支付金额、最近下单时间")
     @GetMapping("/stats")
+    // @RequestHeader(HEADER_USER_ID) Long userId：从请求头 X-User-Id 取当前用户 id
     public Result<List<UserOrderStat>> myStats(@RequestHeader(HEADER_USER_ID) Long userId) {
         log.info("[OrderController] myStats userId={}", userId);
         // 只统计当前用户自己，所以传进去的列表里只有他一个
@@ -158,6 +165,7 @@ public class OrderController {
     @Operation(summary = "支付订单",
             description = "带前置条件的 UPDATE 演示：只能支付自己的、待支付的订单；重复支付或支付别人的订单都失败")
     @PostMapping("/{orderNo}/pay")
+    // userId 来自请求头（谁在支付），orderNo 来自路径（支付哪一单）
     public Result<Boolean> pay(@RequestHeader(HEADER_USER_ID) Long userId,
                                // 支付接口用的是订单号（路径里的 {orderNo}），不是数据库 id
                                @PathVariable String orderNo) {
@@ -179,11 +187,13 @@ public class OrderController {
     @Operation(summary = "按条件搜索我的订单（Map 传参）",
             description = "Map 传参演示：条件装在 Map 里交给 XML，不建专门的查询类。只能查自己的订单")
     @GetMapping("/search-map")
+    // userId 来自请求头，status 是单个状态筛选（不传 = 不筛）
     public Result<List<OrderVO>> searchByMap(@RequestHeader(HEADER_USER_ID) Long userId,
                                              @RequestParam(required = false) Integer status,
                                              // 同名参数传多次会收成一个 List：?statusList=0&statusList=1
                                              @RequestParam(required = false) List<Integer> statusList) {
         log.info("[OrderController] searchByMap userId={} status={} statusList={}", userId, status, statusList);
+        // service 里把这三个值装进 Map 再交给 XML 查询
         return Result.success(orderService.searchByMap(userId, status, statusList));
     }
 

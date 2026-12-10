@@ -28,7 +28,16 @@ String method = pjp.getSignature().toShortString();
 | 看着是普通方法调用，实际不是 | `userClient.getUserById()` 实际是 Feign 发了一次 HTTP 请求 |
 | 常见坑 | 空集合传给 `in()` 会拼出 `IN ()`，是 SQL 语法错误 |
 
-配置文件（`application.yml`、`OrderMapper.xml`、`pom.xml`、`sql/ms_tables.sql`、`docker-compose.yml`）同样逐项加了注释。注意：`OrderServiceImpl` 的公开方法（`create` / `listByUser` / `getById` 等）目前只有 `@Override`、没有 Javadoc，方法内每行有注释。
+配置文件（`application.yml`、`OrderMapper.xml`、`pom.xml`、`sql/ms_tables.sql`、`docker-compose.yml`、`.gitignore`、`.gitattributes`）同样逐项加了注释。注意：`OrderServiceImpl` 的公开方法（`create` / `listByUser` / `getById` 等）目前只有 `@Override`、没有 Javadoc，方法内每行有注释。
+
+**有两个文件故意没有注释**，它们是工具规定格式的文件，写了注释会直接坏掉，说明放在这里：
+
+| 文件 | 干什么 | 为什么不能写注释 |
+|---|---|---|
+| `my-study-common/.../META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | 一行一个类名，列出 common 模块要"自动装配"的配置类（`CommonAutoConfiguration`、`DataSourceConfig`）。user / order / gateway 的启动类扫不到 `com.ledger.mystudy.common` 包，就是靠这个文件把 common 挂进去的。文件名和路径是 Spring Boot 规定死的，不能改 | 这里保持零注释最稳：文件读取只发生在服务启动那一刻，编译发现不了问题 |
+| `.mvn/wrapper/maven-wrapper.properties` | `mvnw` / `mvnw.cmd` 启动时读它，按 `distributionUrl` 下载指定版本的 Maven（3.10.2），所以本机不用预装 Maven | `mvnw.cmd` 用 PowerShell 的 `ConvertFrom-StringData` 解析，这个命令遇到 `#` 注释行会直接报错 `cannot read distributionUrl property`，一行 `./mvnw` 都跑不起来 |
+
+另外 `.gitattributes` 只认**行首**的 `#`（行尾跟注释会被当成属性名解析），`application.yml` 则行首、行尾注释都支持，所以项目里 yml 的行尾注释最多。
 
 ## 能学到什么
 
@@ -1245,6 +1254,41 @@ Nacos 地址、数据库账号密码等都可以用环境变量覆盖：`NACOS_A
 ## 变更记录
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
+
+### 2026-12-10 — 全量复查行注释，补齐剩余缺口
+
+**为什么改**
+
+上一轮给全部代码补了行注释，但是分批做的，漏了 `ServiceLogAspect` 整个文件。这次不看扫描报告，把 52 个 Java 文件和全部配置文件**逐个从头读到尾**，按"连续两行没有注释就要看一眼是不是缺口"的标准过了一遍。
+
+**改了什么**
+
+只加注释，没有改任何一行代码、配置值或已有的注释。
+
+- `user` 模块：`AsyncConfig`（`initialize()` 为什么必须调、返回类型为什么写全限定类名）、`AuthController`、`UserController`、`DemoController`、`UserServiceImpl`（`eq(...)` 的方法引用、`insert` 生成的 SQL、`toVO` 里密码是怎么被丢掉的）
+- `order` 模块：`OrderController`、`OrderServiceImpl`、`FeignTokenRelayInterceptor`
+- `common` 模块：`DataSourceConfig`
+- `OrderMapper.xml`：`selectMapsByMap` 的 `<where>` 块、`LIMIT` 为什么放在 `ORDER BY` 后面
+- `.gitignore`（`target/`、`!` 取反是什么意思）、`.gitattributes`（`eol=lf` / `crlf`）
+
+**这次踩的坑（以后别再往这两个文件里加注释）**
+
+- `.mvn/wrapper/maven-wrapper.properties`：加了 `#` 注释后 `./mvnw` 直接报 `cannot read distributionUrl property`，编译命令都跑不起来。已还原，文件里不留注释
+- `AutoConfiguration.imports`：加了注释后编译能过（这个文件只在服务启动时才被读取），但本机没法起服务验证，失败的话三个服务都起不来，所以也还原了
+
+这两个文件的作用写在上面「代码里的注释怎么看」一节的表格里。
+
+**怎么验证的**
+
+- `mvnw.cmd -q -o compile` 四个模块全部通过
+- `git diff` 逐行核对：只有新增行，没有删除或修改的行（代码、配置值一字未动）
+- `git check-attr` 确认 `.gitattributes` 的规则仍然生效（`mvnw` → lf，`mvnw.cmd` → crlf）
+
+**还没做（等你决定）**
+
+- `OrderServiceImpl` 公开方法要不要补 Javadoc
+- `MysqlProperties.java` 里 12 行逗号后面多出来的对齐空格要不要去掉
+- user / order 的 `application.yml` 里有两句旧注释和代码对不上：`maxIdleConns` 行尾写的是"最大空闲连接数"（实际是最少保留 `minimumIdle`），`writeTimeout` 行尾写着"写操作超时时间（MySQL 驱动支持）"（代码根本没读它）
 
 ### 2026-12-07 — 增加 Stream 流知识点（第 33 条）+ 教学演示接口
 

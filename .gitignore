@@ -1,10 +1,19 @@
+# 这个文件告诉 git"哪些文件不要管"（不提交、不显示在改动列表里）。一行一条规则。
+# 以 / 开头 = 相对于本文件所在目录；不带 / = 任意层级都匹配。# 开头的行是注释。
+
+# Spring Initializr 生成项目时自带的帮助文档，不需要
 HELP.md
+# Maven 编译输出目录（class 文件、打好的 jar 都在这），可以随时重新编译出来，不进仓库
 target/
+# Maven Wrapper 的 jar。它能由 mvnw 脚本按 .mvn/wrapper/maven-wrapper.properties 里的地址下载，所以不提交
 .mvn/wrapper/maven-wrapper.jar
+# ! 开头 = 取反（"不要忽略这个"）。上面 target/ 本来会连带忽略 src/main/target、src/test/target，
+# 这两行把源码目录下的 target 排除在忽略之外（防止有人在源码目录里建了个叫 target 的包或资源目录被误伤）
 !**/src/main/**/target/
 !**/src/test/**/target/
 
 ### STS ###
+# Spring Tool Suite（Eclipse 插件）的工程文件，每个人本机自己生成
 .apt_generated
 .classpath
 .factorypath
@@ -14,20 +23,24 @@ target/
 .sts4-cache
 
 ### IntelliJ IDEA ###
+# IDEA 的工程配置目录和文件，属于个人本机配置，换台电脑就不适用
 .idea
 *.iws
 *.iml
 *.ipr
 
 ### NetBeans ###
+# NetBeans 的工程文件和构建输出目录
 /nbproject/private/
 /nbbuild/
 /dist/
 /nbdist/
 /.nb-gradle/
+# Gradle 的输出目录，同样能重新构建出来
 build/
 !**/src/main/**/build/
 !**/src/test/**/build/
 
 ### VS Code ###
+# VS Code 的工作区配置，个人本机设置
 .vscode/

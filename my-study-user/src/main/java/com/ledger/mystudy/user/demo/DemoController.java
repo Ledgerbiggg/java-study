@@ -100,6 +100,7 @@ public class DemoController {
         data.put("@ConfigurationProperties", appProperties);
         // env.getProperty：运行时按 key 现查，查不到返回 null
         data.put("Environment", env.getProperty("app.name"));
+        // 包装成统一格式返回。三个值应该完全一样，不一样说明哪一项配置写错了
         return Result.success(data);
     }
 
@@ -120,6 +121,7 @@ public class DemoController {
         data.put("request对象的id", requestScopedBean.getId());
         // getCreatedAt() 返回 LocalDateTime，toString() 转成文字（如 2026-12-10T10:20:30.123）才能直接放进返回结果
         data.put("request对象创建于", requestScopedBean.getCreatedAt().toString());
+        // 包装成统一格式返回
         return Result.success(data);
     }
 
@@ -134,6 +136,7 @@ public class DemoController {
         // 因为 asyncTask 是 @Async 方法，这一行是"把任务丢进线程池"就立刻返回，不会卡 2 秒。
         // 返回的 future 是"以后取结果的凭证"，此刻任务大概率还在跑
         CompletableFuture<String> future = demoListener.asyncTask("sendMail");
+        // 装返回结果的容器。LinkedHashMap 保持放入顺序，前端看到的字段顺序和下面 put 的顺序一致
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("msg", "任务已提交，没有等它完成");
         // isDone()：任务完成了没有。任务里 sleep 2 秒，所以这里基本是 false
@@ -148,11 +151,15 @@ public class DemoController {
     // throws Exception：get() 会抛"等待中被打断"等受检异常，这里直接往外抛，交给全局异常处理器
     @GetMapping("/async-wait")
     public Result<Map<String, Object>> asyncWait() throws Exception {
+        // 记下进方法的时间（毫秒时间戳），最后用它算这个接口一共花了多久
         long start = System.currentTimeMillis();
+        // 和上面 async() 一样发起异步任务，拿到"以后取结果的凭证"。这一行本身不卡，立刻返回
         CompletableFuture<String> future = demoListener.asyncTask("export");
         // get() 返回的是任务的结果（asyncTask 里 completedFuture 包的那个字符串）
         String result = future.get();        // 阻塞，最多等 2 秒
+        // 装返回结果的容器
         Map<String, Object> data = new LinkedHashMap<>();
+        // 任务算出来的结果，这里是 "done:export"
         data.put("result", result);
         // 当前时间 - 进方法时记的 start = 一共花了多少毫秒（任务里 sleep 2 秒，所以结果在 2000 左右）
         data.put("耗时ms", System.currentTimeMillis() - start);
@@ -186,6 +193,7 @@ public class DemoController {
         data.put("每次新取的prototype-id-2", service.newPrototypeId());
         // 纯说明文字，方便看返回结果时对照理解
         data.put("说明", "新取的两个 id 每次都不同；'字段里的'多刷几次接口也不变 -> 字段注入只发生一次");
+        // 包装成统一格式返回
         return Result.success(data);
     }
 
@@ -207,6 +215,7 @@ public class DemoController {
     @GetMapping("/error/{type}")
     // 返回 Result<Void>：这个接口永远不会正常返回，一定是抛异常，所以没有 data
     public Result<Void> error(@PathVariable String type) {
+        // 字符串比较要写 "常量".equals(变量)，不能写 type.equals("business")：type 是 null 时前者是 false，后者会空指针
         if ("business".equals(type)) {
             // 业务异常：消息是给用户看的，处理器会把 msg 原样返回给前端
             throw new com.ledger.mystudy.common.BusinessException(4001, "这是业务异常，消息可以直接给前端看");

@@ -57,7 +57,10 @@ public class UserServiceImpl implements UserService {
         //    User::getUsername 编译期就能检查方法确实存在；拼出来的 SQL 是 SELECT COUNT(*) FROM ms_user WHERE username = ?
         //    selectCount 返回 Long，不是 int
         Long count = userMapper.selectCount(
+                // eq(列, 值)：拼出 WHERE username = ?。User::getUsername 是"方法引用"，指代 username 这一列，
+                // 比手写字符串 "username" 好：字段改名时这里编译就报错，而字符串要等到运行时才暴露
                 new LambdaQueryWrapper<User>().eq(User::getUsername, req.username()));
+        // count > 0 说明库里已经有这个用户名了
         if (count > 0) {
             // 记 warn 而不是 info：这是业务上的异常情况（有人重复注册），排查问题时按 warn 级别好搜
             log.warn("[register] 用户名已存在 username={}", req.username());
@@ -77,6 +80,7 @@ public class UserServiceImpl implements UserService {
         // 新账号默认启用（1），默认未删除（0）；这两个值的含义见 User 实体的字段注释
         user.setEnabled(1);
         user.setDeleted(0);
+        // 执行 INSERT：生成的 SQL 只包含上面设过值的字段（没设的 id、createdAt 不出现在语句里，交给数据库自增 / 默认值）
         userMapper.insert(user);
 
         // insert 后 MyBatis-Plus 把自增主键回填到 user.id
@@ -94,7 +98,9 @@ public class UserServiceImpl implements UserService {
         log.info("[login] 开始登录 username={}", req.username());
 
         // selectOne：按条件查，期望最多一条。username 列有唯一索引，所以只可能查到 0 条或 1 条
+        // 查不到时返回 null（不抛异常），所以下面要先判 null
         User user = userMapper.selectOne(
+                // 同 register 里的写法：WHERE username = ?
                 new LambdaQueryWrapper<User>().eq(User::getUsername, req.username()));
 
         // 用户不存在和密码错误返回同一句话，不告诉外部"这个用户名存不存在"
@@ -109,6 +115,7 @@ public class UserServiceImpl implements UserService {
         if (user.getEnabled() == null || user.getEnabled() != 1) {
             // 先判 null 再比数值：enabled 是包装类型 Integer，直接 != 1 拆箱遇到 null 会空指针
             log.warn("[login] 账号已禁用 username={}", req.username());
+            // 抛业务异常 → 前端收到 {code:4003, msg:"账号已被禁用"}。密码对了也不让登录
             throw new BusinessException(4003, "账号已被禁用");
         }
 
@@ -159,6 +166,8 @@ public class UserServiceImpl implements UserService {
      * UserVO 没有 password、deleted、updatedAt 这几项，所以转换时自然就丢掉了。
      */
     private UserVO toVO(User u) {
+        // UserVO 是 record 没有 setter，所以用 new 按字段顺序把值一次性传进去。
+        // 括号里没有 u.getPassword()：密码就是在这一步被丢掉的，永远不会离开服务
         return new UserVO(u.getId(), u.getUsername(), u.getNickname(), u.getEmail(),
                 u.getEnabled(), u.getCreatedAt());
     }

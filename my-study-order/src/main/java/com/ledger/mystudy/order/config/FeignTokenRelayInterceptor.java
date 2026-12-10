@@ -31,6 +31,7 @@ public class FeignTokenRelayInterceptor implements RequestInterceptor {
             HttpServletRequest request = servlet.getRequest();
             // 取原始请求的 Authorization 头（网关转发过来的 Bearer token）
             String auth = request.getHeader("Authorization");
+            // 非 null 且不是空串才转发。没有 Authorization 头（比如没带 token 的请求）就什么都不加，保持原样发出去
             if (auth != null && !auth.isEmpty()) {
                 // 把 token 原样加到即将发给 user 服务的请求上，user 服务就知道是谁在调它
                 template.header("Authorization", auth);

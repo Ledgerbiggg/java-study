@@ -63,7 +63,9 @@ public class AsyncConfig {
         // 拒绝策略选 CallerRunsPolicy：池子满了不让提交者干等或报错，而是让"提交任务的线程"自己执行这个任务。
         // 副作用是提交者被占住了、没法继续提交，相当于自动减速，不会把任务悄悄丢掉
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        // initialize()：参数都设完了，调它才真正把线程池建好。Spring 的 XxxTaskExecutor 都是这规矩，忘了调等于没创建
         executor.initialize();
+        // 把建好的线程池交给 Spring 容器。@Async("taskExecutor") 用到的就是它
         return executor;
     }
 
@@ -71,7 +73,10 @@ public class AsyncConfig {
      * 给 @Scheduled 用的调度线程池：2 个线程，定时任务之间互不阻塞。
      * 这里直接返回 TaskScheduler（调度器），它和上面的执行器是两回事。
      */
+    // Bean 的名字默认 = 方法名 taskScheduler。@Scheduled 的定时任务默认就是找这个名字的调度器
     @Bean
+    // 返回类型前写了全限定类名：上面没有 import ThreadPoolTaskScheduler，所以把"包名.类名"整个写出来。
+    // 效果和 import 后直接写类名完全一样，只是没再占一行 import
     public org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler() {
         // ThreadPoolTaskScheduler：Spring 提供的"调度线程池"，@Scheduled 定时任务就跑在它上面。
         // 它和上面的 ThreadPoolTaskExecutor 都是线程池，区别是它会"到点了再执行"（按 cron / 固定间隔触发），

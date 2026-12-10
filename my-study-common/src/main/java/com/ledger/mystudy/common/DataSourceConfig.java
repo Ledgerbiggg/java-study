@@ -84,6 +84,7 @@ public class DataSourceConfig {
 
         // HikariConfig 是连接池的"配置单"：先一项项设好，再交给 new HikariDataSource(cfg) 真正创建连接池
         HikariConfig cfg = new HikariConfig();
+        // 把上面拼好的连接地址、账号、密码填进"配置单"
         cfg.setJdbcUrl(url);
         cfg.setUsername(p.username());
         cfg.setPassword(p.password());

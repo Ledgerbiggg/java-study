@@ -47,12 +47,14 @@ public class UserController {
     public Result<UserVO> getById(@PathVariable Long id) {
         // debug 级别：查询接口调得多，平时不想刷屏；application.yml 里把自己的包开成了 debug 所以能看到
         log.debug("[UserController] getById id={}", id);
+        // 查不到时 service 返回 null（不抛异常），所以下一行要自己判断
         UserVO user = userService.getById(id);
         // service 查不到返回 null，不抛异常；在这里转成业务异常，前端拿到的是 {code:4004, msg:"用户不存在"}
         //（如果不判断直接返回，前端收到的是 data:null，分不清是"没有这个人"还是"出错了"）
         if (user == null) {
             throw new BusinessException(4004, "用户不存在");
         }
+        // 走到这里 user 一定不是 null，包成 {code:200, data:用户信息} 返回
         return Result.success(user);
     }
 
@@ -63,7 +65,9 @@ public class UserController {
     @GetMapping("/batch")
     // @RequestParam：取 URL 问号后面的参数。同名参数出现多次，Spring MVC 自动收成一个 List
     public Result<List<UserVO>> listByIds(@RequestParam List<Long> ids) {
+        // 查询接口调得多，用 debug 级别，不刷屏
         log.debug("[UserController] listByIds ids={}", ids);
+        // service 返回的已经是 List<UserVO>，直接包进 Result
         return Result.success(userService.listByIds(ids));
     }
 }

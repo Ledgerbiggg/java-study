@@ -1,2 +1,6 @@
+# 换行符规则。Windows 用 CRLF、Linux / macOS 用 LF 换行；脚本文件的换行符不对就会跑不起来，
+# 所以在这里按文件固定住：text = 按"文本文件"处理，eol = 提交和检出时统一用哪种换行符
+# mvnw：Linux / macOS 用的 shell 脚本，必须 LF（带 CR 会报 "bad interpreter"）
 /mvnw text eol=lf
+# *.cmd：Windows 用的批处理（mvnw.cmd），必须 CRLF
 *.cmd text eol=crlf

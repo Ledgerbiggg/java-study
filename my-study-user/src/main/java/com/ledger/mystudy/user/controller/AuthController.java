@@ -62,7 +62,9 @@ public class AuthController {
     @PostMapping("/register")
     // 返回 Map<String, Long>：只需要回一个 id，没必要专门建一个类，用 Map 装就行
     public Result<Map<String, Long>> register(@Valid @RequestBody RegisterRequest req) {
+        // 和 login 一样只打用户名，不打密码
         log.info("[AuthController] register username={}", req.username());
+        // 交给 service 查重、哈希密码、入库，返回新用户的 id
         Long id = userService.register(req);
         // Map.of：不可变 Map 的简写，序列化成 JSON 就是 {"id": 1}
         return Result.success(Map.of("id", id));
