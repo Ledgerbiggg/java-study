@@ -40,19 +40,39 @@ public class ServiceLogAspect {
      *
      * pjp.proceed() 就是"去执行原方法"，这一行前后的代码就是插进去的逻辑。
      */
+    // 切点表达式拆开看，从左到右五段：
+    //   execution(   固定写法，表示"按方法执行来匹配"
+    //   *            返回值任意
+    //   com.ledger.mystudy..service..   包名：以 com.ledger.mystudy 开头，中间任意层级，里面要有 service 这一段
+    //   *ServiceImpl  类名以 ServiceImpl 结尾
+    //   .*(..)        任意方法名、任意个参数
+    // 意思就是：所有服务里所有 XxxServiceImpl 的所有方法，调用时都会先进下面这个 logAround
     @Around("execution(* com.ledger.mystudy..service..*ServiceImpl.*(..))")
     public Object logAround(ProceedingJoinPoint pjp) throws Throwable {
-        String method = pjp.getSignature().toShortString();
+        // 记下进入时刻，方法执行完后用"现在 - start"算出耗时
         long start = System.currentTimeMillis();
 
+        // pjp.getSignature()：拿到当前被拦截的是哪个方法（签名 = 哪个类、哪个方法、什么参数）
+        // toShortString()：转成简短文字，比如 UserClient.getById(..)，打日志时比完整签名短
+        String method = pjp.getSignature().toShortString();
+
+        // pjp.getArgs()：拿到调用原方法时传进来的实参数组。不直接打，先过 safeArgs 把密码这类敏感值遮掉
         log.info("[AOP] 调用 {} args={}", method, safeArgs(pjp.getArgs()));
 
         try {
+            // 【核心】去执行原方法。这一行之前 = 方法执行前，这一行之后 = 方法执行后
+            // 原方法的返回值原样交给我们；如果原方法抛异常，会从这一行抛出来，进下面的 catch
+            // 不写这一行，原方法就根本不会被执行
             Object result = pjp.proceed();
+
+            // 能走到这里说明原方法正常返回了。记一下耗时，然后必须把结果原样 return 出去，
+            // 否则调用方拿到的就是 null
             log.info("[AOP] 返回 {} cost={}ms", method, System.currentTimeMillis() - start);
             return result;
         } catch (Throwable e) {
             // 异常也要记一笔再原样抛出去，让全局异常处理器去处理，不能在这里吞掉
+            // e.getClass().getSimpleName()：异常类名，比如 BusinessException
+            // e.getMessage()：异常带的提示文字
             log.warn("[AOP] 异常 {} {} -> {}", method, e.getClass().getSimpleName(), e.getMessage());
             throw e;
         }
@@ -69,28 +89,41 @@ public class ServiceLogAspect {
      * 这里用最简单的"按字段名判断"，够演示用。
      */
     private Object[] safeArgs(Object[] args) {
+        // 没有参数就返回一个空数组，后面打日志时显示 args=[]，不会报空指针
         if (args == null) {
             return new Object[0];
         }
+        // 不在原数组上改，另建一个一样长的数组装"处理后的参数"
         Object[] copy = new Object[args.length];
         for (int i = 0; i < args.length; i++) {
+            // 每个参数单独判断一次：敏感的就换成遮掉的，不敏感的原样放进去
             copy[i] = maskIfSensitive(args[i]);
         }
         return copy;
     }
 
+    /**
+     * 判断一个参数是不是敏感参数：是就返回遮掉后的文字，不是就原样返回。
+     */
     private Object maskIfSensitive(Object arg) {
+        // 参数值可能是 null，null 不可能是敏感内容，直接原样返回
         if (arg == null) {
             return null;
         }
         // record：看它的组件名里有没有 password。有就只打类名，值一个都不打
+        // 这一行同时在干两件事：instanceof Record 判断"这个参数是不是 record"；
+        // 后面的 r 是"判断成立就把 arg 起名叫 r"，下面就能直接用 r
         if (arg instanceof Record r) {
+            // record 的每个字段叫一个"组件"。getRecordComponents() 把所有字段拿到，挨个看名字
             for (var rc : r.getClass().getRecordComponents()) {
+                // 字段名转全小写再判断，这样 Password / PASSWORD / password 都能认出来
                 if (rc.getName().toLowerCase().contains("password")) {
+                    // 只要有一个字段叫 password，整个参数的值就都不打，只返回"类名[password=******]"
                     return r.getClass().getSimpleName() + "[password=******]";
                 }
             }
         }
+        // 不是 record，或者 record 里没有 password 字段：不敏感，原样返回
         return arg;
     }
 }

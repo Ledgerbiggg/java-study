@@ -55,12 +55,18 @@ public class DemoController {
     private final DiConfig.InjectService injectService;
 
     // 构造器注入：6 个依赖全部通过构造器参数进来。字段声明成 final，创建后不会再被改
+    // 参数 1、2：读配置的方式二（AppProperties）和方式三（Environment），见上面字段处的说明
     public DemoController(AppProperties appProperties,
                           Environment env,
+                          // 参数 3、4：作用域演示用。singletonCounter 是全局只有一个的计数器；
+                          // requestScopedBean 是 request 作用域的 Bean，注入进来的其实是代理（见上面字段处的说明）
                           BeanLifecycleConfig.SingletonCounter singletonCounter,
                           BeanLifecycleConfig.RequestScopedBean requestScopedBean,
+                          // 参数 5：DemoListener 里有 @Async 方法 asyncTask，/demo/async 接口用它发起异步任务
+                          // 参数 6：DiConfig 里的 InjectService，/demo/di 接口演示依赖注入靠的就是它
                           DemoListener demoListener,
                           DiConfig.InjectService injectService) {
+        // 构造器方法体：把参数挨个赋给上面声明的成员变量。字段是 final 的，赋完这一次就不会再变
         this.appProperties = appProperties;
         this.env = env;
         this.singletonCounter = singletonCounter;
@@ -104,10 +110,15 @@ public class DemoController {
             description = "多刷几次：singleton 计数一直累加；request 每次都是新对象（id 不同）")
     @GetMapping("/scope")
     public Result<Map<String, Object>> scope() {
+        // LinkedHashMap：保持放入顺序。返回给前端时字段顺序和这里 put 的顺序一致，比 HashMap 的乱序好读
         Map<String, Object> data = new LinkedHashMap<>();
+        // singletonCounter 全局只有一个实例，next() 每调一次 +1 并返回。所以多刷几次，这个数会一直涨
         data.put("singleton第几次调用", singletonCounter.next());
+        // 下面两行取的是"当前这次请求"那个对象的 id 和创建时间。requestScopedBean 是代理，
+        // 调方法时它才去当前请求里找到真正的对象。每来一个新请求都是新对象，所以这两个值每次都变
         // 注意这里必须调 getter 方法：requestScopedBean 是代理，直接读字段拿不到值（见 BeanLifecycleConfig 的说明）
         data.put("request对象的id", requestScopedBean.getId());
+        // getCreatedAt() 返回 LocalDateTime，toString() 转成文字（如 2026-12-10T10:20:30.123）才能直接放进返回结果
         data.put("request对象创建于", requestScopedBean.getCreatedAt().toString());
         return Result.success(data);
     }
@@ -143,6 +154,7 @@ public class DemoController {
         String result = future.get();        // 阻塞，最多等 2 秒
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("result", result);
+        // 当前时间 - 进方法时记的 start = 一共花了多少毫秒（任务里 sleep 2 秒，所以结果在 2000 左右）
         data.put("耗时ms", System.currentTimeMillis() - start);
         return Result.success(data);
     }
@@ -155,16 +167,24 @@ public class DemoController {
             description = "一个接口多个实现时注入哪个；懒加载什么时候创建；多例每次是否新对象")
     @GetMapping("/di")
     public Result<Map<String, Object>> di() {
+        // 起个短别名，下面连续调它 6 次，写 service.xxx() 比 injectService.xxx() 短
         var service = injectService;
+        // 装返回结果的容器。LinkedHashMap 保持放入顺序，前端看到的字段顺序和下面 put 的顺序一致
         Map<String, Object> data = new LinkedHashMap<>();
+        // 同一个 Notifier 接口有两个实现（邮件 / 短信）。这一行不指定名字，InjectService 内部用的是 @Primary 那个 → 返回"邮件通知: hello"
         data.put("默认注入(@Primary)", service.notifyByDefault("hello"));
+        // 这一行 InjectService 内部用的是 @Qualifier("smsNotifier") 指定的那个 → 返回"短信通知: hello"
         data.put("指定名字(@Qualifier)", service.notifyBySms("hello"));
+        // 第一次调它时 LazyBean 才被创建，返回创建时间。如果是第一次调，控制台会同时打出 "[Bean] LazyBean 创建了"
         data.put("懒加载Bean创建于", service.touchLazy());
         // 字段里注入的 prototype 只注入一次：多刷几次这个 id 不变。用 ObjectProvider 每次取才是新对象
         data.put("字段里的prototype-id", service.prototypeInFieldId());
         // 下面两个各取一次，所以两个 id 不一样
+        // 每调一次 newPrototypeId()，InjectService 都通过 ObjectProvider 现创建一个 PrototypeBean，返回它的"身份证号"
         data.put("每次新取的prototype-id-1", service.newPrototypeId());
+        // 再取一次 → 又是一个新对象，id 和上一行不同。和上面"字段里的"对比：那个多刷几次也不变
         data.put("每次新取的prototype-id-2", service.newPrototypeId());
+        // 纯说明文字，方便看返回结果时对照理解
         data.put("说明", "新取的两个 id 每次都不同；'字段里的'多刷几次接口也不变 -> 字段注入只发生一次");
         return Result.success(data);
     }

@@ -62,10 +62,23 @@ public class DataSourceConfig {
         // connectTimeout / socketTimeout 单位为 ms；useSSL、serverTimezone 等为驱动连接参数
         // JDBC URL 的格式：jdbc:mysql://主机:端口/数据库?参数1=值1&参数2=值2。%s/%d 是占位符，按顺序填后面的参数
         String url = "jdbc:mysql://%s:%d/%s?%s".formatted(
+                // 前三个占位符依次填：主机地址、端口、数据库名 → jdbc:mysql://127.0.0.1:3306/study?...
                 p.address(), p.port(), p.database(),
+                // 第四个 %s 填"连接参数"这一整串。多个参数用 & 连接，含义逐个说：
+                //   useSSL=false              不走 SSL 加密连接（本地 / 内网连 MySQL 用明文，省掉证书配置和握手开销）
+                //   serverTimezone=Asia/Shanghai 告诉驱动服务器在哪个时区，避免读出来的时间差 8 小时
+                //   characterEncoding=utf8    连接用 UTF-8，中文才不会变乱码
                 "useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf8"
+                        // connectTimeout：建立连接（TCP + 握手）最多等多久，超时算连接失败
+                        // socketTimeout：连接建好后，一条 SQL 发出去等返回结果最多等多久，超时抛异常（防止请求被慢 SQL 永远挂住）
+                        // 这两个值来自 yml 配置（Duration 如 5s），驱动只认毫秒，所以 toMillis() 转成数字再填进 %d
                         + "&connectTimeout=%d&socketTimeout=%d".formatted(
                                 p.timeout().toMillis(), p.readTimeout().toMillis())
+                        // allowPublicKeyRetrieval=true：允许客户端向 MySQL 取公钥。
+                        //   MySQL 8 默认用 caching_sha2_password 认证，首次握手不走 SSL 时驱动需要公钥来加密密码，不允许取就会报
+                        //   "Public Key Retrieval is not allowed"
+                        // rewriteBatchedStatements=true：驱动把多条批量语句改写后一次发给 MySQL，
+                        //   mybatis-plus 的 saveBatch 这种批量插入能快很多（默认是一条一条发）
                         + "&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true"
         );
 

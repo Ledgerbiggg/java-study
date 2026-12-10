@@ -77,10 +77,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<Result<Void>> handleConstraint(ConstraintViolationException e) {
         // getPropertyPath() 是哪个参数 / 字段不合法（如 "page"），getMessage() 是提示语
+        // getConstraintViolations()：拿到全部校验错误，每个叫 ConstraintViolation（一条 = 一个没通过的地方）
+        // stream()：把它变成流，下面就能像上面 handleValid 那样链式写 map + collect
         String msg = e.getConstraintViolations().stream()
+                // 把每条错误变成"字段名 + 空格 + 提示语"：v.getPropertyPath() 是出错的字段名（如 username），
+                // v.getMessage() 是校验注解上写的提示文字（如 "不能为空"）→ "username 不能为空"
                 .map(v -> v.getPropertyPath() + " " + v.getMessage())
+                // Collectors.joining("; ")：把多个字符串用 "; " 拼成一条，如 "username 不能为空; age 必须大于 0"
                 .collect(Collectors.joining("; "));
+        // 把拼好的校验错误打成 warn 日志，方便在控制台看到到底是哪些参数不合法
         log.warn("[Validation] {}", msg);
+        // 和上面 handleValid 一样：HTTP 200 + 业务码 400，msg 里带着具体哪些字段错了
         return ResponseEntity.ok(Result.fail(400, msg));
     }
 

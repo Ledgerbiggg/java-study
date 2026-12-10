@@ -54,7 +54,9 @@ public class StreamDemo {
         // 老写法：for 循环 + if
         System.out.println();
         System.out.println("老写法（for 循环）—— 找姓张的：");
+        // 增强 for：挨个把 names 里的元素取出来，每取一个叫它 name
         for (String name : names) {
+            // startsWith("张")：判断这个字符串是不是以"张"开头，是就是姓张
             if (name.startsWith("张")) {
                 System.out.println("    找到了 " + name);
             }
@@ -173,6 +175,7 @@ public class StreamDemo {
 
         System.out.println();
         System.out.println("金额为什么不能用 double：");
+        // mapToDouble：把流变成专门装 double 的流，这样才有 sum()。结果本该是 0.6，实际是 0.6000000000000001
         double d = List.of(0.1, 0.2, 0.3).stream().mapToDouble(Double::doubleValue).sum();
         System.out.println("    double 相加 0.1+0.2+0.3 -> " + d + "    <- 见鬼了吧");
         // reduce(起始值, 怎么合并)：从 BigDecimal.ZERO（0）开始，每次拿"累计值"和"当前金额"相加。

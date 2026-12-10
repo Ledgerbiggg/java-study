@@ -101,11 +101,19 @@ public class OrderController {
     // @RequestParam(required = false)：从 URL 问号后面取参数；required = false 表示可以不传，不传就是 null
     // 条件全部可选：不传的条件为 null，XML 的 <if> 判断成立就不拼进 SQL
     @GetMapping("/search")
+    // 方法参数和 URL 参数同名一一对应：?status=1 对应 Integer status，?productName=手机 对应 String productName ...
+    // 不写括号里的名字时，Spring 默认按"参数名"去 URL 里找同名参数，所以变量名要和前端传的键保持一致
+    // @RequestHeader(HEADER_USER_ID)：从请求头 X-User-Id 里取值转成 Long，这是网关验完 token 写进来的当前用户 id
     public Result<List<OrderVO>> search(@RequestHeader(HEADER_USER_ID) Long userId,
+                                        // 订单状态：0 待支付 1 已支付 2 已取消。不传 = 不按状态筛
                                         @RequestParam(required = false) Integer status,
+                                        // 商品名，按模糊匹配筛。不传 = 不按商品名筛
                                         @RequestParam(required = false) String productName,
+                                        // 金额下限（含）：SQL 里拼 amount >= ?。不传 = 不限下限
                                         @RequestParam(required = false) BigDecimal minAmount,
+                                        // 金额上限（含）：SQL 里拼 amount <= ?。不传 = 不限上限
                                         @RequestParam(required = false) BigDecimal maxAmount,
+                                        // 下面两个是时间区间的筛选条件，不传 = 不限时间
                                         @RequestParam(required = false)
                                         // @DateTimeFormat(iso = DATE_TIME)：规定时间参数的格式是 ISO 格式，如 2026-01-01T00:00:00
                                         // 不加的话前端传的字符串不知道按什么格式转成 LocalDateTime
@@ -123,8 +131,13 @@ public class OrderController {
     // @RequestParam(defaultValue = "1")：不传就用默认值，所以 long current 不会因为"没传"而报错
     @GetMapping("/page")
     public Result<PageResult<OrderVO>> page(@RequestHeader(HEADER_USER_ID) Long userId,
+                                            // current 是第几页（从 1 开始）：URL 写 ?current=2 就是查第 2 页
+                                            // defaultValue = "1"：前端不传 current 时的默认值是第 1 页。写上它就等于"可以不传"
                                             @RequestParam(defaultValue = "1") long current,
+                                            // size 是每页几条：URL 写 ?size=20 就是每页 20 条，不传默认 10 条
+                                            // 注意类型是基本类型 long 而不是 Long：有 defaultValue 兜底，永远会有值，不会出现 null
                                             @RequestParam(defaultValue = "10") long size,
+                                            // 下面两个是可选的筛选条件，不传 = 不筛，只按页码取
                                             @RequestParam(required = false) Integer status,
                                             @RequestParam(required = false) String productName) {
         // 分页接口只支持按状态、商品名筛，所以后面 4 个条件（金额区间、时间区间）直接传 null = 不筛
@@ -179,8 +192,11 @@ public class OrderController {
     // 返回 List<Map<String, Object>>：每行订单就是一个 Map（列名 -> 值），没有专门的类，字段是什么全看 SQL 查了什么
     @GetMapping("/search-maps")
     public Result<List<Map<String, Object>>> searchMaps(@RequestHeader(HEADER_USER_ID) Long userId,
+                                                        // 订单状态筛选：?status=1 只看已支付。不传 = 不按状态筛
                                                         @RequestParam(required = false) Integer status,
+                                                        // 最多返回几条：?limit=5 就只查 5 条，SQL 里拼的是 LIMIT ?。不传 = 不限制条数
                                                         @RequestParam(required = false) Integer limit) {
+        // service 返回的已经是 List<Map<String, Object>>，直接包装进 Result 返回，这里不用再转换
         log.info("[OrderController] searchMaps userId={} status={} limit={}", userId, status, limit);
         return Result.success(orderService.searchMaps(userId, status, limit));
     }

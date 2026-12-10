@@ -148,7 +148,10 @@ public class OrderServiceImpl implements OrderService {
 
         // getRecords()：当前这一页的订单列表（已经只有 size 条以内了）
         List<Order> orders = result.getRecords();
+        // 这一页的订单可能属于不同用户：先把这些订单里的 userId 收集起来，一次批量查出用户名，得到 userId -> 用户名 的 Map
         Map<Long, String> usernameMap = loadUsernames(orders);
+        // stream().map().toList()：把 List<Order> 逐个转成 List<OrderVO>。lambda 里的 o 是当前这条订单，
+        // usernameMap.get(o.getUserId()) 是按它的 userId 去 Map 里取用户名；取不到（user 服务挂了）就是 null，不影响订单返回
         List<OrderVO> vos = orders.stream()
                 .map(o -> toVO(o, usernameMap.get(o.getUserId())))
                 .toList();
@@ -172,8 +175,11 @@ public class OrderServiceImpl implements OrderService {
                 stats.stream().map(UserOrderStat::userId).toList());
         // UserOrderStat 是不可变 record，带上用户名要新建一份
         return stats.stream()
+                // s 是 SQL 查出来的一条统计。record 没有 setter，没法直接改 s 里的 username，只能 new 一个新的：
+                // 前五个值原样抄过来，最后一个参数（username）从 null 换成 usernameMap 里查到的用户名
                 .map(s -> new UserOrderStat(s.userId(), s.totalCount(), s.totalAmount(),
                         s.paidAmount(), s.lastOrderTime(), usernameMap.get(s.userId())))
+                // toList()：把 map 出来的新对象收成一个新的 List 返回
                 .toList();
     }
 
@@ -190,12 +196,18 @@ public class OrderServiceImpl implements OrderService {
         // 一条带条件的 UPDATE：状态从"待支付"改成"已支付"，WHERE 里限定订单号 + 用户 + 当前必须是待支付
         // affected = 实际改了几行
         int affected = orderMapper.updateStatusByOrderNo(orderNo, userId, STATUS_UNPAID, STATUS_PAID);
+        // 支付成功 affected 是 1。是 0 说明 WHERE 一条都没匹配上：订单号不存在、不是本人的、或者状态已经不是待支付（被重复支付）
         if (affected == 0) {
+            // 三种失败原因在这里长得一模一样（都是 0 行），分不出是哪一种，所以把 userId、orderNo 都打进日志，方便对着查。
+            // 也无法向前端区分具体原因（手上只有"0 行"这一个信息）。不区分反而更安全：不会泄露"这个订单号是否存在"
             log.warn("[pay] 支付失败，订单不存在 / 不属于该用户 / 状态不是待支付 userId={} orderNo={}",
                     userId, orderNo);
+            // 返回 false 而不是抛异常：Service 只说明"没改成"这个事实，怎么回应前端交给 Controller（它会抛 4006 的 BusinessException）
             return false;
         }
+        // 走到这里 affected 是 1：支付成功，打一条 info 日志留下记录
         log.info("[pay] 支付成功 orderNo={}", orderNo);
+        // 返回 true，Controller 据此给前端返回 Result.success(true)
         return true;
     }
 
@@ -216,17 +228,28 @@ public class OrderServiceImpl implements OrderService {
     public List<OrderVO> searchByMap(Long userId, Integer status, List<Integer> statusList) {
         // params 就是交给 XML 的"条件袋"，key 要和 XML 里 #{}、<if test="..."> 用到的名字一致
         Map<String, Object> params = new HashMap<>();
+        // userId 不用判空：它是 Controller 用 @RequestHeader 从 X-User-Id 取的，这个头必传（缺了直接 401）。
+        // 所以它一定进 Map，XML 里 user_id = ? 这个条件一定生效 —— 这个接口只能查到自己的订单
         params.put("userId", userId);
+        // status 是可选筛选（?status=0 只看待支付）。前端没传时它是 null，null 就不 put，
+        // XML 里对应的 <if test="status != null"> 整段跳过 = 不按状态筛选
         if (status != null) {
             params.put("status", status);
         }
         // 空列表也别放进去：XML 的 <foreach> 遇到空集合会拼出 IN () 报语法错误
+        // 两个条件要一起看：statusList != null 是"前端传没传"，!statusList.isEmpty() 是"传了但里面一个值都没有"。
+        // && 是短路求值：左边不成立时右边根本不执行，所以 statusList 为 null 时不会去调 isEmpty() 造成空指针
         if (statusList != null && !statusList.isEmpty()) {
+            // statusList = [0, 1] 表示"待支付、已支付的都查出来"，对应 URL ?statusList=0&statusList=1，
+            // 放进 Map 后 XML 用 <foreach collection="statusList"> 把它展开成 AND status IN ( ?, ? )
             params.put("statusList", statusList);
         }
+        // 把 Map 整个打出来：排查"这条订单为什么没查出来"时，先看条件袋里到底装了什么
         log.debug("[searchByMap] params={}", params);
+        // 把条件袋交给 XML 里的 selectByConditionMap（方法名 = <select id>）。只有一个 Map 参数，所以 XML 里能直接写 #{userId}
         List<Order> orders = orderMapper.selectByConditionMap(params);
         Map<Long, String> usernameMap = loadUsernames(orders);
+        // 和上面 search 的最后一步一样：先批量查用户名，再把 List<Order> 转成 List<OrderVO>
         return orders.stream()
                 .map(o -> toVO(o, usernameMap.get(o.getUserId())))
                 .toList();
@@ -243,14 +266,18 @@ public class OrderServiceImpl implements OrderService {
     public List<Map<String, Object>> searchMaps(Long userId, Integer status, Integer limit) {
         // 和上面一样：只把有值的条件放进 Map
         Map<String, Object> params = new HashMap<>();
+        // userId 必传（来自 X-User-Id 请求头），固定按用户过滤
         params.put("userId", userId);
+        // status 可选：没传（null）就不 put，XML 里就不会拼 status = ?
         if (status != null) {
             params.put("status", status);
         }
+        // limit 可选：传了就在 SQL 末尾拼 LIMIT ?，只返回前几条（结果按 id 倒序，所以就是最近下的几笔）；不传就返回全部
         if (limit != null) {
             params.put("limit", limit);
         }
         log.debug("[searchMaps] params={}", params);
+        // 返回值不转 VO：Mapper 查出来的是 List<Map<列名, 值>>，原样返回，演示"没有实体类时数据长什么样"
         return orderMapper.selectMapsByMap(params);
     }
 
@@ -264,11 +291,18 @@ public class OrderServiceImpl implements OrderService {
             // 这一行看起来是普通方法调用，实际是 Feign 发了一个 HTTP 请求到 ms-user，返回的 JSON 已被转成 Result<UserVO>
             Result<UserVO> result = userClient.getUserById(userId);
             // 拿到的是 {code, msg, data}：data 里才是用户信息，data 为 null 说明没查到这个人
+            // 两个判空用 || 连起来，任何一个成立都算"没拿到用户"：
+            //   result == null        连响应对象都没有
+            //   result.data() == null 有响应，但 data 是空的。最常见的是这个 id 没有对应用户：
+            //                         user 服务会抛 BusinessException(4004, "用户不存在")，返回的 Result 里 data 就是 null
             if (result == null || result.data() == null) {
+                // 三元运算符"条件 ? 真时的值 : 假时的值"：result 为 null 时直接写 result.code() 会空指针，
+                // 所以先判断 —— 是 null 就打 null，不是就打 code / msg（比如 4004 / 用户不存在）
                 log.warn("[fetchUsername] user 服务未返回数据 userId={} code={} msg={}",
                         userId, result == null ? null : result.code(), result == null ? null : result.msg());
                 return null;
             }
+            // 能走到这里 result 和 data 都不为 null 了，放心取用户名（UserVO 是 record，访问器写法是 username()）
             return result.data().username();
         } catch (Exception e) {
             // 走到这里说明 HTTP 请求本身出错了（连接超时、user 服务宕机...）。
@@ -301,8 +335,12 @@ public class OrderServiceImpl implements OrderService {
         try {
             // 一次 HTTP 请求查一批用户（对应 GET /user/batch?ids=1&ids=2...），比循环单查快得多
             Result<List<UserVO>> result = userClient.listByIds(userIds);
+            // 和 fetchUsernameSafely 里一样：result 为 null 是连响应都没有，data 为 null 是 user 服务返回了失败结果
+            // （Result.fail(...) 里 data 就是 null，比如 user 服务内部出异常被它的全局异常处理器接住）
             if (result == null || result.data() == null) {
+                // 把整批 userId 打出来，方便去 user 服务的日志里对照这批人为什么没返回
                 log.warn("[loadUsernames] user 服务未返回数据 userIds={}", userIds);
+                // 返回空 Map 而不是 null：调用方拿它 .get(...) 取不到就是 null，不用再多判一次空
                 return Collections.emptyMap();
             }
             // 把 List<UserVO> 转成 Map<用户id, 用户名>，之后按 id 取用户名是 O(1)
@@ -311,9 +349,15 @@ public class OrderServiceImpl implements OrderService {
                     .filter(u -> u.id() != null && u.username() != null)
                     // toMap(键, 值, 遇到重复键怎么办)：(a, b) -> a 表示保留先出现的那个。
                     // 不写第三个参数的话，一旦有重复 id 就会直接抛 IllegalStateException
+                    // collect(...)：流的收尾操作，比 toList() 更通用 —— 收成什么东西由括号里传的"收集器"决定，这里是收成 Map。
+                    // 前两个参数 UserVO::id、UserVO::username 是方法引用，等价于 u -> u.id()、u -> u.username()：
+                    // 第一个参数当 key，第二个参数当 value，所以得到的是 {用户id=用户名}
                     .collect(Collectors.toMap(UserVO::id, UserVO::username, (a, b) -> a));
         } catch (Exception e) {
+            // 走到这里说明这次 HTTP 调用本身出错了（连不上 ms-user、超时、返回的内容解析失败...），
+            // 和上面"data 为 null"不是一回事：那是对方正常回话但没数据，这是话都没说上
             log.warn("[loadUsernames] 批量调用 ms-user 失败，降级为不显示用户名 reason={}", e.getMessage());
+            // 降级：返回空 Map，这一页订单照常返回，只是 username 为 null。不能往外抛，否则整页订单都查不出来
             return Collections.emptyMap();
         }
     }

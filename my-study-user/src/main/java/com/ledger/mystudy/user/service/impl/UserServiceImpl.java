@@ -101,7 +101,9 @@ public class UserServiceImpl implements UserService {
         //    短路求值：user == null 为 true 时后面的 matches 根本不会执行，所以不会空指针。
         //    matches(明文, 哈希)：用哈希串里记着的盐重新算一遍，再和库里的哈希比对
         if (user == null || !PASSWORD_ENCODER.matches(req.password(), user.getPassword())) {
+            // 记 warn：登录失败属于要留痕的异常情况。只打用户名，不打密码
             log.warn("[login] 用户名或密码错误 username={}", req.username());
+            // 抛业务异常 → GlobalExceptionHandler 接住 → 前端收到 {code:4002, msg:"用户名或密码错误"}
             throw new BusinessException(4002, "用户名或密码错误");
         }
         if (user.getEnabled() == null || user.getEnabled() != 1) {

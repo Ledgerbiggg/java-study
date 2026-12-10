@@ -100,8 +100,11 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
         // 3. 验签。parseToken 内部处理了过期、签名不对、格式错，失败统一返回 null
         // Claims 就是 token 的"载荷"：里面放着签发时写进去的用户 id、用户名、过期时间这些键值对
+        // parseToken 内部已经把各种异常（过期、签名不对、格式错）接住并返回 null，所以这里不用 try-catch
         Claims claims = jwtUtil.parseToken(token);
+        // claims == null 等价于"token 不可信"：可能是伪造的、被改过的，或者已经过期
         if (claims == null) {
+            // warn 级别：这是异常情况，要留痕方便排查（谁在用过期 token 访问什么接口）
             log.warn("[Auth] token 无效或已过期 {} {}", method, path);
             return unauthorized(exchange, "登录已过期，请重新登录");
         }

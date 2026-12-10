@@ -73,10 +73,16 @@ public class AsyncConfig {
      */
     @Bean
     public org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler() {
+        // ThreadPoolTaskScheduler：Spring 提供的"调度线程池"，@Scheduled 定时任务就跑在它上面。
+        // 它和上面的 ThreadPoolTaskExecutor 都是线程池，区别是它会"到点了再执行"（按 cron / 固定间隔触发），
+        // 不指定的话定时任务默认跑在单线程上，一个任务卡住，后面的全得排队
         org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler scheduler =
                 new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
+        // 池里 2 个线程：同一时刻最多同时跑 2 个定时任务，其它的排队等空闲线程
         scheduler.setPoolSize(2);
+        // 线程名前缀：线程会叫 ms-user-sched-1、ms-user-sched-2。打日志 / 看线程 dump 时一眼认出是定时任务的线程
         scheduler.setThreadNamePrefix("ms-user-sched-");
+        // 和上面 taskExecutor 一样：参数设完必须调 initialize()，线程池才真正建好
         scheduler.initialize();
         return scheduler;
     }
