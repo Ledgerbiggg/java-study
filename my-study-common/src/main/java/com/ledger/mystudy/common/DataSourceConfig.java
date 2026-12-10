@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.AutoConfigureBefore;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -17,15 +18,14 @@ import javax.sql.DataSource;
  * 只有配置了 mysql.master.address 的服务才会装配（@ConditionalOnProperty）。
  * 网关不连数据库、不写这个配置，就不会创建数据源。
  *
- * 【加载顺序】
- * 本类是一个普通的 @Configuration，由 CommonAutoConfiguration 的 @ComponentScan 扫进来，和其他 common 里的类一样。
+ * 【为什么它是"自动配置类"而不是普通 @Configuration】
+ * MyBatis-Plus 的自动配置带有 @ConditionalOnSingleCandidate(DataSource.class)——"容器里恰好有一个 DataSource 才生效"。
+ * 这个条件在处理自动配置类时才判定；被 @ComponentScan 扫进来的普通配置类虽然先注册，但这里保险起见
+ * 把数据源也做成自动配置类，并用 @AutoConfigureBefore(name=...) 明确声明"我必须在 MyBatis-Plus 之前处理"，
+ * 顺序由 Boot 的排序器保证，不靠运气。否则 MyBatis-Plus 发现没有 DataSource 就会整个跳过 → 没有 SqlSessionFactory
+ * → Mapper 注册失败，报错 "Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required"。
  *
- * 它和 MyBatis-Plus 有先后关系：MyBatis-Plus 的自动配置带有 @ConditionalOnSingleCandidate(DataSource.class)，
- * 意思是"容器里有一个 DataSource 它才生效"。没有的话它会整个跳过 → 没有 SqlSessionFactory → Mapper 注册失败，
- * 报错 "Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required"。
- *
- * 顺序不用我们操心：Spring 先处理扫描进来的配置类（本类在这里），后处理自动配置类（MyBatis-Plus 在这里）。
- * 所以轮到 MyBatis-Plus 判断的时候，数据源已经建好了。
+ * 用 name 字符串而不是 .class：common 不必在编译期依赖 MyBatis-Plus（网关也依赖 common，但它不需要数据库）。
  *
  * MysqlProperties 是 record + @ConfigurationProperties，没有 @Component，不会被 @ComponentScan 扫到，
  * 所以这里用 @EnableConfigurationProperties 显式注册——它和本类同生共死：配了 mysql.master.address 才有它。
@@ -42,6 +42,8 @@ import javax.sql.DataSource;
  * 执行时机：启动时调用一次 dataSource(...)，MyBatis-Plus 的自动配置随后才处理，所以它拿得到这个 Bean。
  */
 @Configuration
+// 自动配置类排序：声明"本类要排在 MyBatis-Plus 自动配置之前处理"（原因见上面类注释）
+@AutoConfigureBefore(name = "com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration")
 // 条件：配置里存在 mysql.master.address 才创建本类里的 Bean。网关不配，这一整块就跳过
 @ConditionalOnProperty(prefix = "mysql.master", name = "address")
 // 把 MysqlProperties 注册成 Bean（内容从 yml 的 mysql.master.* 绑定而来），下面方法的参数才注入得到

@@ -34,7 +34,7 @@ String method = pjp.getSignature().toShortString();
 
 | 文件 | 干什么 | 为什么不能写注释 |
 |---|---|---|
-| `my-study-common/.../META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | 一行一个类名，列出 common 模块的"自动装配入口"（现在只有 `CommonAutoConfiguration` 一个）。user / order / gateway 的启动类扫不到 `com.ledger.mystudy.common` 包，就是靠这个文件把 common 挂进去的；`CommonAutoConfiguration` 进来后再用 `@ComponentScan` 把 common 包下的其余类（`DataSourceConfig`、`JwtConfig` 等）全部扫进来。文件名和路径是 Spring Boot 规定死的，不能改 | 这里保持零注释最稳：文件读取只发生在服务启动那一刻，编译发现不了问题 |
+| `my-study-common/.../META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` | 一行一个类名，列出 common 模块要"自动装配"的配置类（`CommonAutoConfiguration`、`DataSourceConfig`）。user / order / gateway 的启动类扫不到 `com.ledger.mystudy.common` 包，就是靠这个文件把 common 挂进去的；`CommonAutoConfiguration` 进来后再用 `@ComponentScan` 把 common 包下的其余类（`JwtConfig`、`OpenApiConfig` 等）扫进来。`DataSourceConfig` 例外，它不走扫描、必须自己上名单，原因见变更记录 2026-12-10「回滚」那一条。文件名和路径是 Spring Boot 规定死的，不能改 | 这里保持零注释最稳：文件读取只发生在服务启动那一刻，编译发现不了问题 |
 | `.mvn/wrapper/maven-wrapper.properties` | `mvnw` / `mvnw.cmd` 启动时读它，按 `distributionUrl` 下载指定版本的 Maven（3.10.2），所以本机不用预装 Maven | `mvnw.cmd` 用 PowerShell 的 `ConvertFrom-StringData` 解析，这个命令遇到 `#` 注释行会直接报错 `cannot read distributionUrl property`，一行 `./mvnw` 都跑不起来 |
 
 另外 `.gitattributes` 只认**行首**的 `#`（行尾跟注释会被当成属性名解析），`application.yml` 则行首、行尾注释都支持，所以项目里 yml 的行尾注释最多。
@@ -1028,7 +1028,7 @@ Stream 不是"比 for 高级"，是另一种表达方式。这几种情况老老
 | 注解 | 用在哪 | 含义 | 代码在哪 |
 |---|---|---|---|
 | `@SpringBootApplication` | 启动类 | 三合一：`@SpringBootConfiguration`（这是个配置类）+ `@EnableAutoConfiguration`（按依赖自动装配）+ `@ComponentScan`（扫描本包及子包的组件）。项目入口 | 三个 `XxxApplication` |
-| `@ComponentScan` | 配置类 | 去哪些包找组件。`CommonAutoConfiguration` 用它扫描整个 common 包 | `common/CommonAutoConfiguration` |
+| `@ComponentScan` | 配置类 | 去哪些包找组件。`CommonAutoConfiguration` 用它扫描 common 包，并排除 `DataSourceConfig` | `common/CommonAutoConfiguration` |
 | `@Component` | 类 | 通用组件标记，被扫描到就注册为 Bean | `common/web/LoggingFilter`、`common/aop/ServiceLogAspect`、`common/StartupInfoLogger`、`user/config/WebMvcConfig`、`user/demo/DemoListener`、`user/web/LoggingInterceptor`、`order/config/FeignTokenRelayInterceptor`、`gateway/filter/AuthGlobalFilter` |
 | `@Service` | 类 | `@Component` 的别名，专用于业务逻辑层 | `user/service/impl/UserServiceImpl`、`order/service/impl/OrderServiceImpl` |
 | `@RestController` | 类 | `@Controller` + `@ResponseBody`，返回值直接写成 JSON | 各 Controller |
@@ -1124,6 +1124,7 @@ Stream 不是"比 for 高级"，是另一种表达方式。这几种情况老老
 |---|---|---|---|
 | `@ConditionalOnProperty(name, havingValue)` | 配置类 / `@Bean` 方法 | 配了某个配置项才生效 | `common/CommonAutoConfiguration`、`common/DataSourceConfig`、`common/JwtConfig` |
 | `@ConditionalOnWebApplication` | 配置类 | 是 Web 应用才生效 | `common/CommonAutoConfiguration` |
+| `@AutoConfigureBefore(X.class)` | 自动配置类 | 排在指定配置类之前处理 | `common/DataSourceConfig` |
 
 ### 10. 接口文档（Swagger / OpenAPI）
 
@@ -1254,28 +1255,52 @@ Nacos 地址、数据库账号密码等都可以用环境变量覆盖：`NACOS_A
 
 > 规则：每次改动项目，都要在这里追加一条。最新的放最上面。
 
-### 2026-12-10 — 数据源配置改回普通配置类（去掉名单登记 + 扫描排除）
+### 2026-12-10 — 回滚：数据源配置必须是自动配置类（上一次改动是错的）
 
-**为什么改**
+**发生了什么**
 
-原来 `DataSourceConfig` 走的是一条绕路：先登记进 `AutoConfiguration.imports` 名单，再从 `CommonAutoConfiguration` 的扫描里排除，再靠 `@AutoConfigureBefore` 声明"排在 MyBatis-Plus 之前"。三处代码互相依赖，读代码时很难看出为什么要这样。
+20:17 那次提交（`7cf2136`）把 `DataSourceConfig` 从名单里拿掉、改成走扫描，并去掉了 `@AutoConfigureBefore`，理由是"扫描进来的类本来就会先处理"。结果 order 服务启动失败：
 
-实际上没有必要。Spring 的处理规矩是"先处理扫描进来的配置类，后处理名单上的自动配置类"，而 MyBatis-Plus 在名单上。所以数据源只要走扫描，就一定排在 MyBatis-Plus 前面，不需要任何额外声明。
+```
+Error creating bean with name 'orderMapper' ... Property 'sqlSessionFactory' or 'sqlSessionTemplate' are required
+```
 
-**改了什么**
+当时只做了编译验证就提交了，没有真正启动服务。
 
-- `AutoConfiguration.imports`：删掉 `DataSourceConfig` 这一行，现在只剩 `CommonAutoConfiguration`
-- `CommonAutoConfiguration`：去掉 `excludeFilters` 和 `FilterType` 的 import，变成单纯扫描 common 包
-- `DataSourceConfig`：去掉 `@AutoConfigureBefore` 和它的 import，类注释里那段长篇推演换成三句话说明顺序为什么不用操心
-- README：注解速查里删掉 `@AutoConfigureBefore` 一行，`@ComponentScan` 和 imports 文件的说明同步更新
+**错在哪**
 
-**行为有没有变**
+"扫描进来的配置类一定先于自动配置类处理"这句话是错的。数据源走扫描时，MyBatis-Plus 的自动配置判断"容器里有没有 DataSource"的结果是"没有"，于是整个被跳过，Mapper 没有可用的 SqlSessionFactory。
 
-没有。数据源仍然是"配了 `mysql.master.address` 才创建"，网关照样不连数据库，user / order 的启动顺序和数据源、MyBatis-Plus 的先后关系都和之前一样。
+注意这不是"概率性"的问题：下面第 2、3 种写法都实测过，同样起不来，说明只要数据源走扫描就一定失败，和 `@AutoConfigureBefore` 留不留无关。
+
+**现在的状态**
+
+三个文件已恢复成 `7cf2136` 之前的写法，和原来一模一样：
+
+- `AutoConfiguration.imports` 里有两行：`CommonAutoConfiguration`、`DataSourceConfig`
+- `CommonAutoConfiguration` 的 `@ComponentScan` 带 `excludeFilters`，把 `DataSourceConfig` 排除
+- `DataSourceConfig` 带 `@AutoConfigureBefore`，声明排在 MyBatis-Plus 之前
+
+也就是说这三处不是多余的设计，缺一个都起不来。四种写法都实际启动 order 验证过：
+
+| 写法 | 名单里有数据源 | 扫描排除数据源 | `@AutoConfigureBefore` | 结果 |
+|---|---|---|---|---|
+| 1 | 是 | 是 | 有 | 正常启动，接口返回 200 |
+| 2 | 是 | 是 | 没有 | 没测（只改这一项，但没有理由去改） |
+| 3 | 否 | 否 | 有 | 启动失败，`sqlSessionFactory ... required` |
+| 4 | 否 | 否 | 没有 | 启动失败，`sqlSessionFactory ... required` |
+
+写法 3 就是"不排除数据源、名单只留 `CommonAutoConfiguration`"的想法，`@AutoConfigureBefore` 原样保留也没用。原因是这句注解只对名单上的类生效，数据源不在名单上，它就什么也不做。
 
 **怎么验证的**
 
-`mvnw.cmd -q -o compile` 四个模块全部通过。
+- 用 `7cf2136` 的代码打包、启动 order：复现了上面的报错
+- 恢复后打包、启动 order：日志出现 `[DataSource] 初始化连接池` 和 `Started OrderApplication in 6.886 seconds`，调 `GET /order/search-maps?limit=1` 返回 200 和真实数据
+- 写法 3、写法 4 各在一份临时副本里打包、启动了一次：都报同一个错（副本已删）
+
+**教训**
+
+这次出问题的原因是只编译没启动。以后凡是动了"类怎么被 Spring 加载"的代码（名单、扫描、条件注解、排序注解），必须把服务真正启动起来并调一个接口，才能提交。
 
 ### 2026-12-10 — 全量复查行注释，补齐剩余缺口
 
