@@ -20,8 +20,10 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class MybatisPlusConfig {
 
+    // @Bean：方法返回值交给 Spring 容器管理，成为容器里的一个 Bean。MyBatis-Plus 启动时会来找这个拦截器 Bean
     @Bean
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
+        // 一个拦截器里可以挂多个"内部拦截器"（分页、乐观锁、防全表更新...），这里只用了分页
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         // 指定数据库类型，插件据此生成对应方言的分页语句（MySQL 用 LIMIT）
         interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.MYSQL));
@@ -39,6 +41,7 @@ public class MybatisPlusConfig {
      */
     @Bean
     public ConfigurationCustomizer configurationCustomizer() {
+        // 这里是一个 Lambda：Spring Boot 准备 MyBatis 配置时会回调它，参数 configuration 就是 MyBatis 的全局配置
         return configuration -> configuration.setObjectWrapperFactory(new MybatisMapWrapperFactory());
     }
 }

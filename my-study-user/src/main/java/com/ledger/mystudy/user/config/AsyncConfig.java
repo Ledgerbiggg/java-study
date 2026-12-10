@@ -46,15 +46,22 @@ public class AsyncConfig {
      *  不写名字时 Spring Boot 默认也会找名为 taskExecutor 的 Executor，所以正好对上 */
     public static final String EXECUTOR_NAME = "taskExecutor";
 
+    // @Bean(名字)：把这个方法的返回值注册成 Bean，名字就是括号里的 taskExecutor。
+    // Spring 启动时会调用一次这个方法，把返回的 executor 存进容器，之后谁要用就注入同一个
     @Bean(EXECUTOR_NAME)
+    // 方法体：new 一个线程池，把参数一项项设好再返回。注意最后必须调 initialize()，否则线程池没真正初始化
     public ThreadPoolTaskExecutor taskExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         // CPU 密集型任务 core ≈ 核数；IO 密集型（查库、调接口）可以设大一些，这里学习用给 4~8
         executor.setCorePoolSize(4);
         executor.setMaxPoolSize(8);
+        // 等待队列能排 100 个任务。8 个线程都忙、队列也满了，再来任务才触发下面的拒绝策略
         executor.setQueueCapacity(100);
         executor.setThreadNamePrefix("ms-user-");     // 线程名，日志里能看出任务跑在哪个线程
+        // 线程数超过 core 时，多出来的线程空闲 60 秒就回收，省资源
         executor.setKeepAliveSeconds(60);
+        // 拒绝策略选 CallerRunsPolicy：池子满了不让提交者干等或报错，而是让"提交任务的线程"自己执行这个任务。
+        // 副作用是提交者被占住了、没法继续提交，相当于自动减速，不会把任务悄悄丢掉
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.initialize();
         return executor;

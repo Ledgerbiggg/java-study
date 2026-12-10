@@ -24,6 +24,7 @@ import java.util.stream.IntStream;
 public class StreamDemo {
 
     public static void main(String[] args) {
+        // 想看哪一步就把哪一行前面的 // 去掉。现在只开着第 1 步
         step1_字符串流最基础();
 //        step2_字符串常用操作();
 //        step3_数字流();
@@ -46,6 +47,7 @@ public class StreamDemo {
     // ==================================================================
     private static void step1_字符串流最基础() {
         title("第 1 步  字符串流最基础");
+        // List.of(...)：快速造一个不可变的列表
         List<String> names = List.of("张三", "李四", "王五", "赵六");
         System.out.println("数据：4 个名字 " + names);
 
@@ -60,6 +62,7 @@ public class StreamDemo {
 
         // 新写法：流。filter = 筛选条件，forEach = 对每个结果做什么
         System.out.println("新写法（流）—— 同样的活：");
+        // name -> name.startsWith("张") 是 lambda：左边 name 是当前这个元素，右边是判断结果（true 留下 / false 丢掉）
         names.stream()
                 .filter(name -> name.startsWith("张"))     // 留下姓张的
                 .forEach(name -> System.out.println("    找到了 " + name));  // 每个都打印
@@ -72,11 +75,13 @@ public class StreamDemo {
         // 但 name -> System.out.println("找到了" + name) 不行——多了一步拼字符串，:: 不管这个。
         System.out.println();
         System.out.println("写法 2：拼接留在 map 里，打印用 System.out::println");
+        // 这里打印的是名字本身（没拼"找到了"），所以参数能原样交给 println，才能用 ::
         names.stream()
                 .filter(n -> n.startsWith("张"))
                 .forEach(System.out::println);
 
         System.out.println("写法 3：连条件也写成方法，用 类名::方法名");
+        // StreamDemo::姓张 指向下面那个 姓张(String) 方法，filter 对每个元素调它一次
         names.stream()
                 .filter(StreamDemo::姓张)
                 .forEach(System.out::println);
@@ -85,6 +90,7 @@ public class StreamDemo {
     /**
      * 给 StreamDemo::姓张 用的：判断是不是姓张
      */
+    // 方法名可以用中文，是合法的 Java 标识符
     private static boolean 姓张(String name) {
         return name.startsWith("张");
     }
@@ -92,6 +98,7 @@ public class StreamDemo {
     /**
      * 给 StreamDemo::printFound 用的：打印一条找到的
      */
+    // 目前上面的代码没有引用它，留着当"类名::方法名"写法的备选例子
     private static void printFound(String name) {
         System.out.println("    找到了 " + name);
     }
@@ -156,15 +163,20 @@ public class StreamDemo {
         List<Integer> nums = List.of(3, 1, 4, 1, 5, 9, 2, 6);
         System.out.println("数据：" + nums);
 
+        // mapToInt：把 Stream<Integer> 变成 IntStream（专门装 int 的流），这样才有 sum/max/average 这些方法
+        // max / average 返回的是 Optional（"可能有值也可能没有"，比如流是空的），orElse(0) = 没有就取 0
         System.out.println("sum 求和        -> " + nums.stream().mapToInt(Integer::intValue).sum());
         System.out.println("max 最大值      -> " + nums.stream().mapToInt(Integer::intValue).max().orElse(0));
         System.out.println("average 平均    -> " + nums.stream().mapToInt(Integer::intValue).average().orElse(0));
+        // range(1, 5) 生成 1,2,3,4（含头不含尾）；boxed() 把 int 包回 Integer 才能放进 List
         System.out.println("IntStream.range(1,5) 造 1~4 -> " + IntStream.range(1, 5).boxed().toList());
 
         System.out.println();
         System.out.println("金额为什么不能用 double：");
         double d = List.of(0.1, 0.2, 0.3).stream().mapToDouble(Double::doubleValue).sum();
         System.out.println("    double 相加 0.1+0.2+0.3 -> " + d + "    <- 见鬼了吧");
+        // reduce(起始值, 怎么合并)：从 BigDecimal.ZERO（0）开始，每次拿"累计值"和"当前金额"相加。
+        // BigDecimal::add 就是 (a, b) -> a.add(b)。注意 BigDecimal 一定要用字符串构造，用 new BigDecimal(0.1) 一样有误差
         BigDecimal b = List.of(new BigDecimal("0.1"), new BigDecimal("0.2"), new BigDecimal("0.3"))
                 .stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         System.out.println("    BigDecimal 相加         -> " + b);
@@ -183,6 +195,7 @@ public class StreamDemo {
 
     private static void step4_对象集合() {
         title("第 4 步  对象集合（订单），写法跟字符串一模一样");
+        // 故意让 userId 为 1 和为 2 的各下两单，方便下面看分组求和
         List<Order> orders = List.of(
                 new Order(1, "遮光窗帘", new BigDecimal("128.50")),
                 new Order(1, "纱帘", new BigDecimal("68.00")),
@@ -206,6 +219,7 @@ public class StreamDemo {
         System.out.println("groupingBy 按用户求和   -> " + sumByUser);
 
         // 列表转 Map：产品名 → 金额。有重复 key 必须给第三个参数说明留哪个，否则抛异常
+        // toMap(取什么当key, 取什么当value, key重复了怎么办)。(a, b) -> a = 留先出现的那条
         Map<String, BigDecimal> priceMap = orders.stream()
                 .collect(Collectors.toMap(Order::product, Order::amount, (a, b) -> a));
         System.out.println("toMap 产品 -> 金额      -> " + priceMap);
@@ -223,8 +237,10 @@ public class StreamDemo {
         List<String> names = List.of("张三", "李四");
 
         var stream = names.stream();
+        // count() 是"终结操作"，流一到这一步就算用完了
         System.out.println("第一次 count -> " + stream.count());
         try {
+            // 对同一个流再用一次终结操作 -> 抛 IllegalStateException，被下面接住
             System.out.println("第二次 count -> " + stream.count());
         } catch (IllegalStateException e) {
             System.out.println("第二次 count -> 报错：" + e.getMessage());

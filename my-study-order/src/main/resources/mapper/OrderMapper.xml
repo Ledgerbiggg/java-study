@@ -9,6 +9,19 @@
     接口里的方法名 = 下面的 <select id>，靠这两者对上。
 
     MyBatisX 插件装上后，接口方法左边会出现一个小鸟图标，点一下直接跳到这里。
+
+    【本文件用到的标签速查】
+      <mapper namespace>              绑定到哪个 Mapper 接口（全限定名）
+      <resultMap> / <id> / <result>   描述"结果集的哪一列 -> 对象的哪个属性"
+      <sql> + <include>               定义可复用的 SQL 片段，并在用到的地方引入
+      <select / update / insert / delete id>   一条 SQL 语句，id 就是接口方法名
+      <where>                         生成 WHERE，并去掉开头多余的 AND / OR
+      <if test="...">                 test 里的条件成立，才把它包住的 SQL 拼进去
+      <foreach>                       遍历集合，最常用来拼 IN ( ?, ?, ? )
+    本文件没有用到的，顺便认识一下：
+      <set>                           更新语句用：生成 SET 并去掉末尾多余的逗号
+      <choose> + <when> + <otherwise> 相当于 if / else if / else，只会命中一个分支
+      <trim>                          通用版，上面 where / set 都是它的特例
 -->
 <mapper namespace="com.ledger.mystudy.order.mapper.OrderMapper">
 
@@ -20,6 +33,10 @@
         这里先定义一个最简单的，演示完整写法。
     -->
     <resultMap id="orderResultMap" type="com.ledger.mystudy.order.model.entity.Order">
+        <!-- id：resultMap 的名字，下面 <select resultMap="orderResultMap"> 靠它引用
+             type：查询结果每一行要转换成的 Java 类（实体类 Order） -->
+        <!-- column：SQL 结果集里的列名；property：Java 对象的属性名。
+             <id> 标记的是主键列，<result> 是普通列；一个列名只写一次 -->
         <id     column="id"          property="id"/>
         <result column="order_no"    property="orderNo"/>
         <result column="user_id"     property="userId"/>
@@ -31,7 +48,8 @@
         <result column="updated_at"  property="updatedAt"/>
     </resultMap>
 
-    <!-- 每个查询都重复出现的列，抽出来做成 SQL 片段，用 <include> 引入 -->
+    <!-- 每个查询都重复出现的列，抽出来做成 SQL 片段，用 <include> 引入
+         （加列、减列只改这一处；MyBatis 解析 XML 时就把片段原样替换进去，等价于手写完整的列） -->
     <sql id="baseColumns">
         id, order_no, user_id, product_name, amount, status, deleted, created_at, updated_at
     </sql>
@@ -44,6 +62,11 @@
           - 多个条件时，自动去掉开头多余的 AND / OR
         #{xx} 是预编译占位符（ JDBC 里 的 ? ），能防 SQL 注入。
         ${xx} 是字符串直接拼接，有注入风险，只能用在列名、表名这类不能加引号的地方。
+
+        <if test="..."> 里的条件是 OGNL 表达式，写的是"参数对象的属性名"：
+          != null          传了才拼这个条件（没传 = 不筛选）
+          != ''            字符串还要排除空串，否则前端传 status="" 会拼出 status = '' 去查库
+        XML 里 <、> 是标签符号，比较大小要写成 &lt;、&gt;（否则整个文件解析失败）。
     -->
     <!--
         动态 WHERE 条件抽成片段，给只有一个参数的 selectByCondition 用，XML 里直接写属性名（#{userId}）。
@@ -51,16 +74,21 @@
     -->
     <sql id="conditionWhere">
         <where>
+            <!-- 固定条件，不受参数影响。手写 SQL 不会自动带逻辑删除条件
+                 （MyBatis-Plus 只对它自带的方法和 Wrapper 加 deleted = 0），所以这里要自己写 -->
             deleted = 0
+            <!-- 下面的条件都是可选的，传了才拼；每个都以 AND 开头，<where> 会把多出来的那个 AND 去掉 -->
             <if test="userId != null">
                 AND user_id = #{userId}
             </if>
             <if test="status != null">
                 AND status = #{status}
             </if>
+            <!-- 模糊查询：两个 % 用 CONCAT 拼，占位符仍然是 #{}，不会被注入（不要写成 '%${productName}%'） -->
             <if test="productName != null and productName != ''">
                 AND product_name LIKE CONCAT('%', #{productName}, '%')
             </if>
+            <!-- &gt;= 就是 >=，&lt;= 就是 <= -->
             <if test="minAmount != null">
                 AND amount &gt;= #{minAmount}
             </if>
@@ -113,6 +141,12 @@
         </where>
     </sql>
 
+    <!--
+        【1a】最终拼出来的 SQL 骨架：SELECT 列 FROM 表 WHERE 条件 ORDER BY 排序
+          id         = OrderMapper 接口的方法名
+          resultMap  = 查出来的每一行用哪个 resultMap 转成 Java 对象（不写则靠下划线转驼峰自动映射）
+        <include refid="..."/> 在哪里出现，对应的 SQL 片段就替换到哪里，所以读的时候可以把三处 include 展开来看。
+    -->
     <select id="selectByCondition" resultMap="orderResultMap">
         SELECT
             <include refid="baseColumns"/>
@@ -132,6 +166,9 @@
             而 selectByCondition 只有一个 OrderQuery 参数，可以直接写 #{userId}。
             参数名 query 来自 Mapper 接口上的 @Param("query")。
             （不能直接 <include refid="conditionWhere"/>，因为片段里写的是不带前缀的属性名）
+
+            执行时会被分页插件改写成两条 SQL：先 SELECT COUNT(*) 查总数，再给原 SQL 追加 LIMIT ?,? 查当前页。
+            查出来的总条数、总页数、当前页数据都封装在返回的 IPage 里。
         -->
         SELECT
             <include refid="baseColumns"/>
@@ -183,6 +220,8 @@
             NULL                                   AS username
         FROM ms_order
         WHERE deleted = 0
+        <!-- 这里 WHERE 是写死的，所以 <if> 里的条件要自己带 AND（没有 <where> 帮忙去掉）。
+             userIds.size() > 0 是判空：不判的话空集合会拼出 IN ()，是 SQL 语法错误。不传 = 统计全部用户 -->
         <if test="userIds != null and userIds.size() > 0">
             AND user_id IN
             <foreach collection="userIds" item="uid" open="(" separator="," close=")">
@@ -228,12 +267,14 @@
         FROM ms_order
         <where>
             deleted = 0
+            <!-- Map 里没有这个 key 时取到的是 null（不会报错），所以没 put 进去的条件自动不生效 -->
             <if test="userId != null">
                 AND user_id = #{userId}
             </if>
             <if test="status != null">
                 AND status = #{status}
             </if>
+            <!-- 按"状态列表"筛选：statusList = [0, 1] 时拼出 AND status IN ( ?, ? ) -->
             <if test="statusList != null and statusList.size() > 0">
                 AND status IN
                 <foreach collection="statusList" item="s" open="(" separator="," close=")">
@@ -282,6 +323,8 @@
 
         WHERE 里的 user_id 是归属校验：只传 orderNo 的话，任何人知道订单号就能支付别人的订单。
         userId 来自网关解析过的 X-User-Id，拼进 WHERE 后"不是你的订单"和"订单不存在"一样都返回 0 行。
+        AND status = #{expectedStatus} 是"当前状态必须是预期状态"（如待支付）：相当于乐观锁，
+        两个请求同时点支付时只有一个能把 0 改成 1，另一个因为状态已变而更新 0 行，不会重复处理。
     -->
     <update id="updateStatusByOrderNo">
         UPDATE ms_order

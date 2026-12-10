@@ -4,29 +4,35 @@
     <modelVersion>4.0.0</modelVersion>
 
     <!-- 用户服务：可独立运行的 Spring Boot 应用 -->
+    <!-- parent：继承根 pom（my-study），版本号、依赖版本管理都从它那里来 -->
     <parent>
         <groupId>com.ledger</groupId>
         <artifactId>my-study</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
 
+    <!-- 子模块坐标 = 父 groupId + 这里的 artifactId + 父 version -->
     <artifactId>my-study-user</artifactId>
     <name>my-study-user</name>
     <description>用户服务</description>
 
     <dependencies>
+        <!-- 本项目公共模块：Result 统一返回、全局异常处理、数据源、JWT 工具、Swagger 配置都在里面。
+             版本由根 pom 的 dependencyManagement 锁定为 ${project.version} -->
         <dependency>
             <groupId>com.ledger</groupId>
             <artifactId>my-study-common</artifactId>
         </dependency>
 
         <!-- Nacos 注册中心客户端：启动时把本服务注册到 Nacos -->
+        <!-- 版本来自根 pom 导入的 spring-cloud-alibaba-dependencies -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
         </dependency>
 
         <!-- MyBatis-Plus：ORM，做数据库增删改查 -->
+        <!-- spring-boot3-starter 是给 Boot 3 用的 starter：自动配置 SqlSessionFactory，并扫描 Mapper 接口 -->
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
@@ -40,11 +46,14 @@
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
 
+        <!-- 测试支持（JUnit 5、Spring Test 等），只在 src/test 里可用 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Actuator：生产运维端点，如 /actuator/health（健康检查，K8s / 容器探针用它判断服务是否存活）、
+             /actuator/info。目前只引入了依赖，端点暴露和 details 还没在 yml 里配置 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
@@ -53,6 +62,8 @@
 
     <build>
         <plugins>
+            <!-- 继承根 pom 的 Spring Boot 打包插件，这里重新声明是为了强调：本模块要打成可执行 jar
+                 （java -jar target/my-study-user-0.0.1-SNAPSHOT.jar 即可启动） -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

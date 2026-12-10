@@ -27,8 +27,12 @@ public class WebMvcConfig implements WebMvcConfigurer {
         this.loggingInterceptor = loggingInterceptor;
     }
 
+    /**
+     * 注册拦截器。Spring 启动时会自动调用这个方法（覆盖的是 WebMvcConfigurer 接口里的默认空实现）。
+     */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        // addInterceptor(拦截器实例)：注册；后面两句用"."链着写，都是对这个拦截器的补充设置
         registry.addInterceptor(loggingInterceptor)
                 .addPathPatterns("/**")                 // 拦哪些路径。/** 表示所有
                 .excludePathPatterns("/swagger-ui/**", "/v3/api-docs/**", "/actuator/**");  // 这些不拦

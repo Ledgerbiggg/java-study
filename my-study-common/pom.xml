@@ -5,26 +5,37 @@
 
     <!-- 公共模块：不是可运行的服务，是一份 jar，被 user / order / gateway 依赖。
          放的东西：统一返回、异常、数据源、Swagger、JWT 工具。 -->
+    <!-- parent：继承根 pom（my-study）。groupId、version、properties、dependencyManagement 都从它那里来，
+         所以本文件不用再写 <groupId> 和 <version> -->
     <parent>
         <groupId>com.ledger</groupId>
         <artifactId>my-study</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
+    <!-- 没有 <relativePath>：默认值是 ../pom.xml，正好就是根 pom，所以能找到 -->
 
+    <!-- 只写 artifactId 就够：子模块的坐标 = 父 groupId + 自己的 artifactId + 父 version -->
     <artifactId>my-study-common</artifactId>
     <name>my-study-common</name>
     <description>公共模块：统一返回、异常、数据源、Swagger、JWT</description>
+    <!-- 没写 <packaging>：默认是 jar -->
 
+    <!-- 本模块【真正引入】的依赖。版本号都不用写：
+         Boot 的 starter 来自 spring-boot-starter-parent，其余来自根 pom 的 dependencyManagement -->
     <dependencies>
         <!-- Web：user / order 要用；gateway 是 WebFlux，引了也不会启用 MVC -->
+        <!-- （内嵌 Tomcat + Spring MVC，提供 @RestController、@GetMapping 这些能力；gateway 的 pom 把它排除了） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
+        <!-- 参数校验：提供 @Valid、@NotBlank、@Min 等注解，用于 Controller 入参和配置类属性校验 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
+        <!-- JDBC 支持：带 spring-jdbc 和事务管理器（DataSourceTransactionManager）。
+             common 里自定义数据源、@Transactional 回滚都依赖它 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>
@@ -34,6 +45,8 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-aop</artifactId>
         </dependency>
+        <!-- MySQL 驱动：JDBC 连 MySQL 必需。版本由 Boot parent 管理 -->
+        <!-- scope=runtime：只在运行时需要，编译代码时用不到它的类，所以不参与编译 -->
         <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
@@ -41,27 +54,34 @@
         </dependency>
 
         <!-- Swagger / OpenAPI -->
+        <!-- （扫描 Controller 生成接口文档 /v3/api-docs，并提供调试页面 /swagger-ui.html） -->
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
         </dependency>
 
         <!-- JWT：网关签发与校验，user 服务登录时签发 -->
+        <!-- （JwtUtil / JwtProperties / JwtConfig 在本模块。三个构件分工：api 是接口，impl 是实现，jackson 负责 JSON 序列化） -->
+        <!-- jjwt-api：接口和工具类（JwtUtil、Claims 等），代码里 import 的都是它 -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
         </dependency>
+        <!-- jjwt-impl：上面接口的实现。只在运行时通过反射加载，所以 scope=runtime -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-impl</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- jjwt-jackson：让 JWT 用 Jackson 做 claim 的 JSON 序列化 / 反序列化，同样运行时才需要 -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-jackson</artifactId>
             <scope>runtime</scope>
         </dependency>
 
+        <!-- 测试支持（JUnit 5、Spring Test、AssertJ、Mockito 等）。
+             scope=test：只在编译和运行测试代码时可用，不会打进最终的 jar -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -74,6 +94,7 @@
             <!-- 关掉从根 pom 继承来的 spring-boot-maven-plugin 的 repackage：
                  common 是普通类库，没有启动类（main class），repackage 会报 "Unable to find main class"。
                  只需要打成普通 jar 被别的模块依赖。 -->
+            <!-- <skip>true</skip> = 跳过该插件的执行；不写这段配置的话，会沿用根 pom 里的插件设置 -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

@@ -7,6 +7,29 @@ Spring Cloud 微服务学习项目。1 个公共模块 + 网关 + 用户服务 +
 - 技术栈：Spring Boot 3.5.16 + Spring Cloud 2025.0.3 + Spring Cloud Alibaba 2025.0.0.0 + MyBatis-Plus 3.5.19 + JDK 25 + Maven 多模块
 - 包名：`com.ledger.mystudy.<模块名>`
 
+## 代码里的注释怎么看
+
+项目里**每一行不直观的代码上面都有行注释**，写的是"这一行在干啥、为什么这么写"，不只是方法级的大段说明。比如：
+
+```java
+// 拿到被拦截方法的"类名.方法名"，比如 UserClient.getById(..)，打日志用
+String method = pjp.getSignature().toShortString();
+```
+
+读代码的建议顺序：先看类头的大段注释（这个类是干什么的、对应哪个知识点）→ 再看方法上的 Javadoc → 遇到看不懂的行直接看它上面或行尾的 `//` 注释。
+
+注释里会解释这些内容：
+
+| 注释类型 | 例子 |
+|---|---|
+| 这个 API 在干什么 | `pjp.proceed()` = 去执行原方法；`chain.doFilter` = 放行，交给下一个 Filter |
+| 为什么这么写 | 用户不存在和密码错误返回同一句话，是为了不告诉外部"这个用户名存不存在" |
+| 拼出来的 SQL 长什么样 | `LambdaQueryWrapper.eq(...)` → `WHERE username = ?` |
+| 看着是普通方法调用，实际不是 | `userClient.getUserById()` 实际是 Feign 发了一次 HTTP 请求 |
+| 常见坑 | 空集合传给 `in()` 会拼出 `IN ()`，是 SQL 语法错误 |
+
+配置文件（`application.yml`、`OrderMapper.xml`、`pom.xml`、`sql/ms_tables.sql`、`docker-compose.yml`）同样逐项加了注释。注意：`OrderServiceImpl` 的公开方法（`create` / `listByUser` / `getById` 等）目前只有 `@Override`、没有 Javadoc，方法内每行有注释。
+
 ## 能学到什么
 
 先看这张表，想学哪个点就跳到对应小节。每个知识点都写了「代码在哪」和「怎么动手验证」，建议边看代码边调接口。

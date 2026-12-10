@@ -1,75 +1,85 @@
 spring:
   application:
-    name: ms-order                      # 注册到 Nacos 的服务名，网关按这个名字路由
+    name: ms-order                      # 注册到 Nacos 的服务名，网关按这个名字路由（lb://ms-order）
 
-  autoconfigure:
+  autoconfigure:                       # 控制自动配置：这里是"排除"某个自动配置类
     # 排除 Boot 默认的数据源自动配置（原因见 ms-user 的 application.yml）
     exclude:
       - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
 
-  cloud:
+  cloud:                               # Spring Cloud 相关配置
     nacos:
-      discovery:
-        server-addr: ${NACOS_ADDR:10.244.0.1:8848}
-        namespace: ${NACOS_NAMESPACE:dev}
-        username: ${NACOS_USERNAME:nacos}
-        password: ${NACOS_PASSWORD:biaoge666}
+      discovery:                       # 服务【注册与发现】：把本服务地址登记到 Nacos，并能查到别的服务
+        server-addr: ${NACOS_ADDR:10.244.0.1:8848}   # Nacos 注册中心地址（写法 ${环境变量:默认值}，NACOS_ADDR 没设就用 10.244.0.1:8848）
+        namespace: ${NACOS_NAMESPACE:dev}            # 命名空间：dev / prod 隔离，不同环境的服务互相看不见
+        username: ${NACOS_USERNAME:nacos}            # Nacos 登录用户名
+        password: ${NACOS_PASSWORD:biaoge666}        # Nacos 登录密码
     openfeign:
-      client:
+      client:                          # OpenFeign：声明式 HTTP 客户端，写个接口就能调用别的微服务（这里是调 ms-user）
         config:
-          default:
+          default:                     # 全局默认配置，对所有 Feign 客户端生效（想单独配某个服务，把 default 换成服务名）
             connectTimeout: 2000       # 建立 HTTP 连接的超时（毫秒）
             readTimeout: 3000          # 等对方返回数据的超时。调 user 服务超过 3 秒就放弃，走降级
             loggerLevel: basic         # 打印 Feign 请求日志，学习时能看到它真的发了 HTTP 请求
+                                        # （还需把该客户端包的日志级别设为 debug，见文件末尾 logging）
 
-server:
-  port: 8082
+server:                                # 内嵌 Web 服务器（Tomcat）配置
+  port: 8082                           # 本服务监听端口。网关是 8080，user 是 8081，三个不能重复
 
-# 数据库配置
+# 数据库配置（自定义节点，不是 Spring Boot 官方配置：由 common 的 MysqlProperties 读取）
 mysql:
-  master:
-    address: ${MYSQL_ADDR:10.244.0.1}
-    port: 3306
-    username: ${MYSQL_USER:root}
-    password: ${MYSQL_PASSWORD:biaoge666}
+  master:                              # 主库。名字随项目定，叫 slave 就能再加一个从库
+    address: ${MYSQL_ADDR:10.244.0.1}       # 数据库服务器地址
+    port: 3306                              # 数据库端口号
+    username: ${MYSQL_USER:root}            # 连接用户名
+    password: ${MYSQL_PASSWORD:biaoge666}   # 连接密码
     database: ${MYSQL_DATABASE:test}         # 学习专用表建在 test 库，不碰 ledger 等业务库
 
-    timeout: 5s
-    readTimeout: 5s
-    writeTimeout: 5s
+    # 下面三个是超时（都带单位，s = 秒，m = 分钟，h = 小时），由 DataSourceConfig 转成毫秒使用：
+    #   timeout     建立数据库连接的超时，同时也是"从连接池借一个连接"的等待上限
+    #   readTimeout 连上后等数据库返回数据（socket 读）的超时；写操作超时并没有单独配，共用这个值
+    #   writeTimeout 预留给写操作超时；目前代码没有读取它，写了也不生效
+    timeout: 5s                    # 连接超时时间（MySQL 驱动支持）
+    readTimeout: 5s                # 读操作超时时间（MySQL 驱动支持）
+    writeTimeout: 5s               # 写操作超时时间（MySQL 驱动支持）
 
-    maxIdleConns: 10
-    maxOpenConns: 100
-    connMaxLifetime: 1h
-    connMaxIdleTime: 10m
+    # 下面四个是连接池（HikariCP）参数：池子里的连接是复用的，用完归还，不用每次新建
+    # 对照 DataSourceConfig 里的赋值：maxIdleConns -> minimumIdle（最少保留的空闲连接数），
+    # maxOpenConns -> maximumPoolSize（连接池上限，满了就得排队等），
+    # connMaxLifetime -> maxLifetime（连接最多存活多久，到点后归还时被关闭，下次再新建替换），
+    # connMaxIdleTime -> idleTimeout（连接闲置多久后被回收，直到只剩 maxIdleConns 个）
+    maxIdleConns: 10               # 连接池中最大空闲连接数
+    maxOpenConns: 100              # 连接池中最大打开连接数
+    connMaxLifetime: 1h            # 连接最大生命周期，超过该时间连接会被关闭重建
+    connMaxIdleTime: 10m           # 连接最大空闲时间，超过该时间连接会被关闭重建
 
 # 注意：order 服务故意不配 jwt.secret —— 它不解析 token，鉴权统一在网关做。
 
-# MyBatis-Plus
+# MyBatis-Plus：操作数据库的 ORM 框架（MyBatis 的增强版，单表增删改查不用写 SQL）
 mybatis-plus:
   # XML 映射文件的位置。手写 SQL 的方法（selectByCondition 等）定义在这些文件里。
   # 不写也有同样的默认值，写出来是为了让你知道 XML 是靠它被找到的。
   mapper-locations: classpath*:/mapper/**/*.xml
-  configuration:
-    map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-  global-config:
+  configuration:                      # MyBatis 本身的运行行为
+    map-underscore-to-camel-case: true       # 数据库下划线列名 order_no 自动映射到 Java 驼峰属性 orderNo（只对映射到对象生效，Map 结果不转）
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 控制台打印执行的 SQL 和参数（学习用，生产去掉）
+  global-config:                      # MyBatis-Plus 的全局配置（开头没有 mybatis-plus.，别和 configuration 搞混）
     db-config:
-      logic-delete-field: deleted
-      logic-delete-value: 1
-      logic-not-delete-value: 0
+      logic-delete-field: deleted          # 逻辑删除字段名。调用删除方法只把 deleted 改成 1，查询自动加上 deleted = 0
+      logic-delete-value: 1                 # "已删除"用哪个值表示
+      logic-not-delete-value: 0             # "未删除"用哪个值表示
 
-# Swagger / OpenAPI 文档
+# Swagger / OpenAPI 文档（springdoc：扫描 Controller 自动生成接口文档 + 提供调试页面）
 springdoc:
   api-docs:
-    path: /v3/api-docs
+    path: /v3/api-docs                    # 接口描述数据（JSON）的访问地址
   swagger-ui:
-    path: /swagger-ui.html
-    operations-sorter: method
-    tags-sorter: alpha
+    path: /swagger-ui.html                # 调试页面的入口地址，访问后会跳到 /swagger-ui/index.html
+    operations-sorter: method              # 接口按请求方式分组排序
+    tags-sorter: alpha                     # 标签按字母排序
 
 logging:
-  level:
+  level:                       # 按包名设置日志级别：debug 信息最详细，一般开发时用
     com.ledger.mystudy: debug
     # 看 Feign 发出的真实 HTTP 请求（方法、URL、状态码）
     com.ledger.mystudy.order.client: debug

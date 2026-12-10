@@ -47,6 +47,7 @@ public class BeanLifecycleConfig {
      * initMethod / destroyMethod 指向 Bean 自己的方法名，等价于 @PostConstruct / @PreDestroy。
      */
     @Bean(initMethod = "start", destroyMethod = "stop")
+    // 方法体就是普通的 new。Bean 的名字默认 = 方法名 demoLifecycleBean，类型 = 返回值类型
     public DemoLifecycleBean demoLifecycleBean() {
         return new DemoLifecycleBean();
     }
@@ -59,6 +60,7 @@ public class BeanLifecycleConfig {
      */
     @Bean
     @RequestScope(proxyMode = ScopedProxyMode.TARGET_CLASS)
+    // @RequestScope 是 @Scope(value = "request", proxyMode = ...) 的简写，所以下面只写了类名这一个参数
     public RequestScopedBean requestScopedBean() {
         return new RequestScopedBean();
     }
@@ -74,11 +76,14 @@ public class BeanLifecycleConfig {
 
         private static final Logger log = LoggerFactory.getLogger(DemoLifecycleBean.class);
 
+        // 注意这个 Bean 同时配了注解和 initMethod，所以 start/stop 两个都会被调。
+        // 看启动日志的顺序：@PostConstruct 在前，init-method 在后；销毁时反过来 @PreDestroy 在前
         @PostConstruct
         public void onCreated() {
             log.info("[Bean] DemoLifecycleBean 初始化完成（@PostConstruct）");
         }
 
+        // 由上面 @Bean(initMethod = "start") 指定，容器按方法名字符串找到它来调
         public void start() {
             log.info("[Bean] DemoLifecycleBean start()（init-method）");
         }
@@ -88,6 +93,7 @@ public class BeanLifecycleConfig {
             log.info("[Bean] DemoLifecycleBean 即将销毁（@PreDestroy）");
         }
 
+        // 由 @Bean(destroyMethod = "stop") 指定，应用正常关闭时调
         public void stop() {
             log.info("[Bean] DemoLifecycleBean stop()（destroy-method）");
         }
@@ -103,17 +109,22 @@ public class BeanLifecycleConfig {
      * 这也是"Bean 的状态要靠 getter 暴露"的原因之一。
      */
     public static class RequestScopedBean {
+        // 两个值都在 new 的时候定下来，之后不变。所以每个请求拿到的是不同的时间 / 不同的 id
         private final LocalDateTime createdAt = LocalDateTime.now();
+        // identityHashCode：根据对象在内存里的身份算出的哈希值，不同的对象基本上不一样。用它当"是不是同一个对象"的标记
         private final String id = Integer.toHexString(System.identityHashCode(this));
 
+        // 两个 getter 必须有：外面只能通过方法拿值（代理只拦方法调用，直接读字段会拿到 null，见上面的【坑】）
         public LocalDateTime getCreatedAt() { return createdAt; }
         public String getId() { return id; }
     }
 
     /** 全局一个实例 */
     public static class SingletonCounter {
+        // AtomicInteger：支持多线程安全的加减计数器。普通 int 的 count++ 在并发下会丢数
         private final AtomicInteger count = new AtomicInteger();
 
+        // 先加 1 再返回加完之后的值，所以第一次调用得到 1
         public int next() {
             return count.incrementAndGet();
         }

@@ -18,15 +18,19 @@ public class User {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    /** 登录名，全表唯一（数据库建了唯一索引 uk_username），注册时会先查重 */
     private String username;
 
     /** BCrypt 哈希，不是明文 */
     private String password;
 
+    /** 昵称，页面上显示的名字。注册时没填就用用户名顶上 */
     private String nickname;
 
+    /** 邮箱，注册时可以不填（不填存空串，因为这一列是 NOT NULL） */
     private String email;
 
+    /** 是否启用：1 正常，0 被禁用（禁用的账号密码对了也不让登录，见 UserServiceImpl.login） */
     private Integer enabled;
 
     /** 逻辑删除标记：调用 deleteById 时 MyBatis-Plus 自动改成 UPDATE ... SET deleted=1 */

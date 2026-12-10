@@ -36,16 +36,25 @@ public class LoggingInterceptor implements HandlerInterceptor {
     /** 只打日志，不改变请求 */
     public static final String ATTR_INTERCEPTOR_TIME = "interceptorTime";
 
+    /**
+     * 请求进入 Controller 之前被调用。这里记下"开始时间"存在请求对象里，afterCompletion 再取出来算耗时。
+     * @return true 继续往下走（去执行拦截器链的下一个 / Controller）；false 请求到此为止
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         long now = System.currentTimeMillis();
+        // setAttribute：往"这一次请求"里塞一个值，同一个请求后面的 preHandle / postHandle / afterCompletion 都能取到。
+        // 为什么不存成员变量：拦截器是单例，所有请求共用同一个实例，存成员变量会互相覆盖
         request.setAttribute(ATTR_INTERCEPTOR_TIME, now);
 
         // handler 就是"将要处理这个请求的东西"，通常是 HandlerMethod（Controller 的某个方法）
+        // instanceof HandlerMethod hm 是"模式匹配"：判断类型的同时定义一个变量 hm，成立时才能用
+        // getBeanType() 是 Controller 类，getMethod().getName() 是方法名，拼出来像 UserController#getById
         String handlerName = (handler instanceof org.springframework.web.method.HandlerMethod hm)
                 ? hm.getBeanType().getSimpleName() + "#" + hm.getMethod().getName()
                 : String.valueOf(handler);
 
+        // request.getMethod() 是 GET/POST 这种请求方式，getRequestURI() 是路径（不含问号后面的参数）
         log.info("[Interceptor] preHandle  -> {} {}", request.getMethod(), request.getRequestURI());
         log.info("[Interceptor] 将交给: {}", handlerName);
 
@@ -53,6 +62,9 @@ public class LoggingInterceptor implements HandlerInterceptor {
         return true;
     }
 
+    /**
+     * Controller 执行完、响应还没写完时被调用。本类只打一行日志，没改任何东西。
+     */
     @Override
     public void postHandle(HttpServletRequest request, HttpServletResponse response, Object handler,
                            org.springframework.web.servlet.ModelAndView modelAndView) {
@@ -60,10 +72,15 @@ public class LoggingInterceptor implements HandlerInterceptor {
         log.info("[Interceptor] postHandle <- {}", request.getRequestURI());
     }
 
+    /**
+     * 整个请求彻底结束（响应已经发出去）后被调用，一定执行，适合算耗时、清理资源。
+     */
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler,
                                 Exception ex) {
+        // 取出 preHandle 存的开始时间。getAttribute 返回 Object，所以下面要判断它是不是 Long
         Object start = request.getAttribute(ATTR_INTERCEPTOR_TIME);
+        // instanceof Long t：是 Long 就相减得到耗时；不是（说明没存上）就给 -1 表示"算不出来"
         long cost = (start instanceof Long t) ? System.currentTimeMillis() - t : -1;
         // ex 是 Controller 抛出的、没被处理的异常；被 @ExceptionHandler / 全局异常处理掉的话这里是 null
         log.info("[Interceptor] afterCompletion cost={}ms ex={}", cost,

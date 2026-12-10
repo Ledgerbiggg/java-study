@@ -78,12 +78,15 @@ public class DiConfig {
     @Bean
     @Primary
     public Notifier emailNotifier() {
+        // 没有专门写一个 EmailNotifier 类，直接用 lambda 把 send 方法实现了。
+        // Bean 的名字默认取方法名，所以这个 Bean 叫 emailNotifier
         return msg -> "邮件通知: " + msg;
     }
 
     /** 实现二：发短信。没有 @Primary，不指定的话不会选它 */
     @Bean
     public Notifier smsNotifier() {
+        // 同一个 Notifier 类型的第二个 Bean，名字是 smsNotifier —— @Qualifier("smsNotifier") 按这个名字找它
         return msg -> "短信通知: " + msg;
     }
 
@@ -112,10 +115,13 @@ public class DiConfig {
      */
     @Bean
     public InjectService injectService() {
+        // 注意这里只是 new，字段上的 @Autowired 此时还没生效。
+        // Spring 拿到这个对象后会做"属性注入"这一步（看字段上的注解把依赖塞进去），再放进容器
         return new InjectService();
     }
 
     public static class EagerBean {
+        // 创建时间。public 字段能直接读是因为 EagerBean 没被代理（不是 @Lazy 也不是 request 作用域）
         public final String createdAt = java.time.LocalDateTime.now().toString();
     }
 
@@ -136,6 +142,7 @@ public class DiConfig {
     }
 
     public static class PrototypeBean {
+        // 用 identityHashCode 当这个对象的"身份证号"：两个 id 相同 = 同一个对象
         public final String id = Integer.toHexString(System.identityHashCode(this));
     }
 
@@ -179,15 +186,18 @@ public class DiConfig {
         @Autowired
         private ObjectProvider<PrototypeBean> prototypeProvider;
 
+        /** 用默认实现发通知。对比下面 notifyBySms：同一个接口，字段不同，走到的实现就不同 */
         public String notifyByDefault(String msg) {
             return defaultNotifier.send(msg);
         }
 
+        /** 用 @Qualifier 指定的那个实现发通知（短信） */
         public String notifyBySms(String msg) {
             return smsNotifier.send(msg);
         }
 
         /** 第一次调用这一行时，LazyBean 才被创建（看日志里 "[Bean] LazyBean 创建了" 什么时候出现） */
+        // 必须调 getCreatedAt() 方法而不能直接读字段，原因见 LazyBean 类上的【坑】
         public String touchLazy() {
             return "LazyBean 创建于 " + lazyBean.getCreatedAt();
         }
@@ -197,7 +207,12 @@ public class DiConfig {
             return prototypeBeanInField.id;
         }
 
+        /**
+         * 每次调用都从容器里现取一个 prototype，所以每次的 id 都不一样。
+         * 和上面 prototypeInFieldId() 对比着看：一个是"只注入一次"，一个是"每次都取"。
+         */
         public String newPrototypeId() {
+            // getObject()：此刻才真正创建（或获取）一个 PrototypeBean。这里直接读字段没问题，因为它没被代理
             return prototypeProvider.getObject().id;
         }
     }

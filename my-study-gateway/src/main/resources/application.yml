@@ -1,30 +1,30 @@
 spring:
   application:
-    name: ms-gateway
+    name: ms-gateway                    # 服务名：网关也注册到 Nacos（别的服务想调用网关时能找到它）
 
-  cloud:
+  cloud:                               # Spring Cloud 相关配置
     nacos:
-      discovery:
-        server-addr: ${NACOS_ADDR:10.244.0.1:8848}
-        namespace: ${NACOS_NAMESPACE:dev}
-        username: ${NACOS_USERNAME:nacos}
-        password: ${NACOS_PASSWORD:biaoge666}
+      discovery:                       # 服务【注册与发现】：网关自己也注册到 Nacos，同时靠它查到 user / order 的地址
+        server-addr: ${NACOS_ADDR:10.244.0.1:8848}   # Nacos 注册中心地址（写法 ${环境变量:默认值}，NACOS_ADDR 没设就用 10.244.0.1:8848）
+        namespace: ${NACOS_NAMESPACE:dev}            # 命名空间：dev / prod 隔离，不同环境的服务互相看不见
+        username: ${NACOS_USERNAME:nacos}            # Nacos 登录用户名
+        password: ${NACOS_PASSWORD:biaoge666}        # Nacos 登录密码
     gateway:
       # 注意前缀：Spring Cloud Gateway 2025.0.x 起配置键从 spring.cloud.gateway.* 改成了
       # spring.cloud.gateway.server.webflux.*（把"服务端"和"WebFlux 响应式栈"明确写进前缀，为将来的 MVC 版网关留位置）。
       # 旧键启动时会被自动映射到新键并打一段 WARN（PropertiesMigrationListener），功能不受影响，但以后版本会失效。
-      server:
-        webflux:
+      server:                        # 网关"服务端"功能（接收请求、路由转发）
+        webflux:                     # WebFlux 响应式实现（本项目用的是 spring-cloud-starter-gateway-server-webflux）
           discovery:
             locator:
               enabled: false      # 关掉"按服务名自动建路由"。只走下面手写的 routes，避免把内部服务无意暴露出去
-          routes:
+          routes:                 # 路由列表：下面每个 - 代表一条路由
             # 路由 = "什么样的请求，转到哪个服务"。一条路由三部分：id、uri、predicates
-            - id: user-service
+            - id: user-service    # 路由唯一标识，日志里会用它标明请求匹配到了哪条路由
               uri: lb://ms-user    # lb:// 表示负载均衡：去 Nacos 查 ms-user 的所有实例，挑一个转发
-              predicates:
-                - Path=/api/user/**,/api/auth/**,/api/demo/**   # 匹配这些路径的请求走这条路由
-              filters:
+              predicates:          # 断言：条件全部满足才走这条路由
+                - Path=/api/user/**,/api/auth/**,/api/demo/**   # 匹配这些路径的请求走这条路由（** 代表任意多级子路径）
+              filters:             # 过滤器：转发前后对请求/响应做加工
                 - StripPrefix=1     # 去掉第一段 /api：/api/auth/login -> /auth/login（user 服务里没有 /api 前缀）
 
             - id: order-service
@@ -56,14 +56,14 @@ spring:
             # 白名单只决定"要不要 token"，路由才决定"转到哪去"，两件事都要做。
             #
             # RewritePath：把 /docs/user/xxx 改写成 /xxx 再转发，下游服务不需要知道自己被挂在了什么前缀下。
-            - id: user-docs
+            - id: user-docs           # user 服务的接口文档
               uri: lb://ms-user
               predicates:
                 - Path=/docs/user/swagger-ui/**,/docs/user/v3/api-docs/**
               filters:
-                - RewritePath=/docs/user/(?<segment>.*), /${segment}
+                - RewritePath=/docs/user/(?<segment>.*), /${segment}   # /docs/user/xxx -> /xxx（?<segment>.* 是正则命名分组，${segment} 取它匹配到的部分）
 
-            - id: order-docs
+            - id: order-docs          # order 服务的接口文档
               uri: lb://ms-order
               predicates:
                 - Path=/docs/order/swagger-ui/**,/docs/order/v3/api-docs/**
@@ -73,30 +73,30 @@ spring:
           # 跨域：浏览器直接调后端不同域名/端口时会先发 OPTIONS 预检请求，必须在网关统一处理
           # （不能让预检请求被鉴权过滤器拦成 401，所以下面 default-filters 里加了 DedupeResponseHeader，
           #   并且 CORS 配置放在 globalcors，优先级高于路由过滤器）
-          globalcors:
+          globalcors:                 # 全局跨域配置：对所有路由生效
             cors-configurations:
-              '[/**]':
-                allowedOriginPatterns: "*"
-                allowedMethods: "*"
-                allowedHeaders: "*"
-                allowCredentials: true
-                maxAge: 3600
+              '[/**]':                # key 是路径匹配模式，[/**] = 所有路径（带引号是为了让 YAML 把它当字符串）
+                allowedOriginPatterns: "*"     # 允许哪些来源跨域。用 Patterns 而不是 Origins，是因为下面开了 allowCredentials
+                allowedMethods: "*"             # 允许所有 HTTP 方法（GET / POST / PUT / DELETE / OPTIONS ...）
+                allowedHeaders: "*"             # 允许请求携带所有请求头（比如自定义的 Authorization、X-User-Id）
+                allowCredentials: true          # 允许浏览器跨域时携带 cookie。为 true 时 allowedOrigins 不能写 *，所以上面用的是 Patterns
+                maxAge: 3600                    # 预检请求的结果缓存多久（秒），期间同一种请求不用再发 OPTIONS
 
-server:
-  port: 8080
+server:                                # 内嵌 Web 服务器配置。网关是 WebFlux，底层默认用 Netty（不是 Tomcat）
+  port: 8080                           # 网关监听端口，前端所有请求都先打到这里（user 是 8081，order 是 8082）
 
 # JWT：密钥必须和 ms-user 服务完全一致，否则 user 签发的 token 网关验不过
 jwt:
-  secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}
-  expire-minutes: 120
+  secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}   # 签名密钥，至少 32 字节（HS256 要求）；环境变量 JWT_SECRET 可覆盖
+  expire-minutes: 120                 # token 有效期（分钟）。网关只负责校验，签发在 user 服务，这里保持两边一致
 
 # 鉴权白名单：这些路径不需要 token
-gateway:
+gateway:                               # 自定义节点，由网关的 WhitelistProperties 读取（@ConfigurationProperties(prefix = "gateway.whitelist")）
   whitelist:
-    paths:
+    paths:                             # 精确匹配：请求路径和其中一项【完全相等】才放行
       - /api/auth/login      # 登录
       - /api/auth/register   # 注册
-    pathPrefixes:
+    pathPrefixes:                      # 前缀匹配：请求路径以其中一项【开头】就放行
       - /api/demo           # 知识点演示接口，不需要登录
       - /docs               # 接口文档（经网关访问 user / order 各自的 Swagger）
       - /swagger-ui         # 旧的文档路径前缀，留着无害：网关已不直接提供文档，见 routes 里的 *-docs 路由
@@ -104,7 +104,7 @@ gateway:
       - /actuator            # 健康检查
 
 logging:
-  level:
+  level:                       # 按包名设置日志级别：debug 信息最详细，一般开发时用
     com.ledger.mystudy: debug
     # 看网关的路由匹配过程：每个请求匹配到了哪条路由、转发到了哪个地址
     org.springframework.cloud.gateway: debug

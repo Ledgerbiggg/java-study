@@ -42,27 +42,38 @@ import java.util.Map;
  *   真实系统里如果有"管理员看全部订单"的需求，应该另外做一个 /admin 接口，并在网关或服务里校验角色，
  *   而不是让这个接口允许前端随意传 userId。
  */
+// @Tag：Knife4j / Swagger 接口文档里这个 Controller 显示的分组名
 @Tag(name = "订单", description = "订单的创建、查询、统计")
+// @RestController = @Controller + @ResponseBody：这个类里所有方法的返回值直接写成 JSON 返回，不走页面模板
 @RestController
+// 这个类下所有接口的公共前缀，完整路径是 /order/xxx
 @RequestMapping("/order")
 public class OrderController {
 
     private static final Logger log = LoggerFactory.getLogger(OrderController.class);
 
     /** 网关放入的"当前用户 id"请求头 */
+    // 定义成常量：下面的 @RequestHeader 都引用它，头名只写一处，改名只改这里
     public static final String HEADER_USER_ID = "X-User-Id";
 
     private final OrderService orderService;
 
+    // 构造器注入：Spring 创建 Controller 时把 OrderService 的实现类传进来
     public OrderController(OrderService orderService) {
         this.orderService = orderService;
     }
 
+    // @Operation：接口文档里这个接口的标题和说明
     @Operation(summary = "创建订单", description = "下单人取自网关传入的 X-User-Id，前端不能指定")
+    // 不写路径 = 用类上的 /order；POST /order
     @PostMapping
+    // @RequestHeader(HEADER_USER_ID) Long userId：从请求头 X-User-Id 里取值并转成 Long（网关验完 token 写进来的）
+    // @Valid：对参数对象执行字段上的校验注解（@NotBlank、@DecimalMin...），不通过会抛异常
+    // @RequestBody：把请求体里的 JSON 转成 CreateOrderRequest 对象
     public Result<OrderVO> create(@RequestHeader(HEADER_USER_ID) Long userId,
                                   @Valid @RequestBody CreateOrderRequest req) {
         log.info("[OrderController] create userId={}", userId);
+        // Result.success(...)：包装成统一返回结构 {code:200, msg:"success", data:订单}
         return Result.success(orderService.create(userId, req));
     }
 
@@ -75,6 +86,7 @@ public class OrderController {
 
     @Operation(summary = "订单详情", description = "按订单 id 查询，返回里会带上用户名（来自 user 服务）")
     @GetMapping("/{id}")
+    // @PathVariable：把路径里 {id} 那一段取出来转成 Long。例如请求 /order/5，id 就是 5
     public Result<OrderVO> getById(@PathVariable Long id) {
         log.info("[OrderController] getById id={}", id);
         return Result.success(orderService.getById(id));
@@ -86,6 +98,8 @@ public class OrderController {
 
     @Operation(summary = "按条件搜索我的订单",
             description = "动态 SQL 演示：所有条件都可选，不传就不筛。只能查自己的订单")
+    // @RequestParam(required = false)：从 URL 问号后面取参数；required = false 表示可以不传，不传就是 null
+    // 条件全部可选：不传的条件为 null，XML 的 <if> 判断成立就不拼进 SQL
     @GetMapping("/search")
     public Result<List<OrderVO>> search(@RequestHeader(HEADER_USER_ID) Long userId,
                                         @RequestParam(required = false) Integer status,
@@ -93,6 +107,8 @@ public class OrderController {
                                         @RequestParam(required = false) BigDecimal minAmount,
                                         @RequestParam(required = false) BigDecimal maxAmount,
                                         @RequestParam(required = false)
+                                        // @DateTimeFormat(iso = DATE_TIME)：规定时间参数的格式是 ISO 格式，如 2026-01-01T00:00:00
+                                        // 不加的话前端传的字符串不知道按什么格式转成 LocalDateTime
                                         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime beginTime,
                                         @RequestParam(required = false)
                                         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime) {
@@ -104,12 +120,14 @@ public class OrderController {
 
     @Operation(summary = "我的订单（分页）",
             description = "分页插件演示：current 从 1 开始，size 最大 100。返回里有总条数和总页数")
+    // @RequestParam(defaultValue = "1")：不传就用默认值，所以 long current 不会因为"没传"而报错
     @GetMapping("/page")
     public Result<PageResult<OrderVO>> page(@RequestHeader(HEADER_USER_ID) Long userId,
                                             @RequestParam(defaultValue = "1") long current,
                                             @RequestParam(defaultValue = "10") long size,
                                             @RequestParam(required = false) Integer status,
                                             @RequestParam(required = false) String productName) {
+        // 分页接口只支持按状态、商品名筛，所以后面 4 个条件（金额区间、时间区间）直接传 null = 不筛
         OrderQuery query = new OrderQuery(userId, status, productName, null, null, null, null);
         log.info("[OrderController] page current={} size={} {}", current, size, query);
         return Result.success(orderService.page(current, size, query));
@@ -128,12 +146,16 @@ public class OrderController {
             description = "带前置条件的 UPDATE 演示：只能支付自己的、待支付的订单；重复支付或支付别人的订单都失败")
     @PostMapping("/{orderNo}/pay")
     public Result<Boolean> pay(@RequestHeader(HEADER_USER_ID) Long userId,
+                               // 支付接口用的是订单号（路径里的 {orderNo}），不是数据库 id
                                @PathVariable String orderNo) {
         log.info("[OrderController] pay userId={} orderNo={}", userId, orderNo);
+        // service 返回 boolean：true 支付成功，false 失败
         boolean ok = orderService.pay(userId, orderNo);
         if (!ok) {
+            // 失败原因统一在 service 里写了日志，这里只给前端一句能看懂的话。4006 是自定义的业务码
             throw new BusinessException(4006, "支付失败：订单不存在、不是你的订单或不是待支付状态");
         }
+        // 成功时 data 里放 true
         return Result.success(true);
     }
 
@@ -146,6 +168,7 @@ public class OrderController {
     @GetMapping("/search-map")
     public Result<List<OrderVO>> searchByMap(@RequestHeader(HEADER_USER_ID) Long userId,
                                              @RequestParam(required = false) Integer status,
+                                             // 同名参数传多次会收成一个 List：?statusList=0&statusList=1
                                              @RequestParam(required = false) List<Integer> statusList) {
         log.info("[OrderController] searchByMap userId={} status={} statusList={}", userId, status, statusList);
         return Result.success(orderService.searchByMap(userId, status, statusList));
@@ -153,6 +176,7 @@ public class OrderController {
 
     @Operation(summary = "我的订单（Map 接结果）",
             description = "resultType=map 演示：每行结果是一个 Map（列名 -> 值），不映射到实体类")
+    // 返回 List<Map<String, Object>>：每行订单就是一个 Map（列名 -> 值），没有专门的类，字段是什么全看 SQL 查了什么
     @GetMapping("/search-maps")
     public Result<List<Map<String, Object>>> searchMaps(@RequestHeader(HEADER_USER_ID) Long userId,
                                                         @RequestParam(required = false) Integer status,

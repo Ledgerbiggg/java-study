@@ -26,18 +26,25 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * 如果是普通 class + setter 的写法，则可以加 @Component，两种写法别混。
  */
 @ConfigurationProperties(prefix = "app")
+// prefix = "app"：只管 yml 里 app. 开头的配置。下面的字段名就是 app. 后面那一截，
+// 中划线自动转驼峰：page-size -> pageSize，login-max-retry -> loginMaxRetry
+// record 没有构造器之外的 setter，所以 Spring 走"构造器绑定"：按参数名去 yml 里找值，找到就传进构造器
 public record AppProperties(
         /** 应用显示名 */
         String name,
         /** 分页默认大小 */
         @DefaultValue("10") int pageSize,
         /** 开启的功能列表 */
+        // @DefaultValue：yml 里没配 app.features 时用的默认值
         @DefaultValue({"register", "login"}) java.util.List<String> features,
         /** 嵌套对象：app.security.login-max-retry */
+        // 写成另一个 record，Spring 会按 security. 前缀去绑定它里面的字段
         Security security
 ) {
     /** 嵌套的配置组 */
+    // 对应 yml 里 app.security 这一节，调用方式：appProperties.security().loginMaxRetry()
     public record Security(
+            // yml 里没配 login-max-retry 时这里是 5。int 是基本类型，所以必须给默认值，否则没配时会报绑定失败
             @DefaultValue("5") int loginMaxRetry
     ) {
     }

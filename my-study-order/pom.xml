@@ -4,29 +4,34 @@
     <modelVersion>4.0.0</modelVersion>
 
     <!-- 订单服务：可独立运行的 Spring Boot 应用，通过 OpenFeign 调用用户服务 -->
+    <!-- parent：继承根 pom（my-study），版本号、依赖版本管理都从它那里来 -->
     <parent>
         <groupId>com.ledger</groupId>
         <artifactId>my-study</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
 
+    <!-- 子模块坐标 = 父 groupId + 这里的 artifactId + 父 version -->
     <artifactId>my-study-order</artifactId>
     <name>my-study-order</name>
     <description>订单服务</description>
 
     <dependencies>
+        <!-- 本项目公共模块：Result 统一返回、全局异常处理、数据源、Swagger 配置都在里面 -->
         <dependency>
             <groupId>com.ledger</groupId>
             <artifactId>my-study-common</artifactId>
         </dependency>
 
         <!-- Nacos 注册中心客户端 -->
+        <!-- （启动时把本服务注册到 Nacos，同时用它查 ms-user 的实例地址） -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
             <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
         </dependency>
 
         <!-- OpenFeign：声明式 HTTP 客户端，写个接口就能调用别的服务 -->
+        <!-- （OrderService 里注入的 UserClient 就是它生成的实现：把接口方法调用变成 HTTP 请求） -->
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-openfeign</artifactId>
@@ -39,7 +44,7 @@
             <artifactId>spring-cloud-starter-loadbalancer</artifactId>
         </dependency>
 
-        <!-- MyBatis-Plus -->
+        <!-- MyBatis-Plus：ORM，做数据库增删改查 -->
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
@@ -51,6 +56,7 @@
             <artifactId>mybatis-plus-jsqlparser</artifactId>
         </dependency>
 
+        <!-- 测试支持（JUnit 5、Spring Test 等），只在 src/test 里可用 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -60,6 +66,7 @@
 
     <build>
         <plugins>
+            <!-- 继承根 pom 的 Spring Boot 打包插件：本模块打成可执行 jar（java -jar 即可启动） -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

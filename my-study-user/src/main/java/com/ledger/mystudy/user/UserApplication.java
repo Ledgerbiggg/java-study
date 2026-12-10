@@ -26,6 +26,9 @@ import org.mybatis.spring.annotation.MapperScan;
 public class UserApplication {
 
     public static void main(String[] args) {
+        // 整个服务的入口。run 做的事：创建 Spring 容器 -> 扫描并创建 Bean -> 启动内嵌 Tomcat（端口见 application.yml 的 server.port）
+        // -> 注册到 Nacos。控制台打印出端口、启动完成之前，接口都还访问不了。
+        // UserApplication.class：告诉 Spring "从启动类所在的包开始扫描"，也就是 com.ledger.mystudy.user 及其子包
         SpringApplication.run(UserApplication.class, args);
     }
 

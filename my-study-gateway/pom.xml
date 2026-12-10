@@ -4,12 +4,14 @@
     <modelVersion>4.0.0</modelVersion>
 
     <!-- 网关：所有请求的统一入口，负责路由转发、统一鉴权、跨域 -->
+    <!-- parent：继承根 pom（my-study），版本号、依赖版本管理都从它那里来 -->
     <parent>
         <groupId>com.ledger</groupId>
         <artifactId>my-study</artifactId>
         <version>0.0.1-SNAPSHOT</version>
     </parent>
 
+    <!-- 子模块坐标 = 父 groupId + 这里的 artifactId + 父 version -->
     <artifactId>my-study-gateway</artifactId>
     <name>my-study-gateway</name>
     <description>API 网关</description>
@@ -21,23 +23,29 @@
         <dependency>
             <groupId>com.ledger</groupId>
             <artifactId>my-study-common</artifactId>
+            <!-- exclusions：排除传递依赖（依赖的依赖）。网关不连数据库、不走 MVC，只借 common 的工具类 -->
             <exclusions>
+                <!-- Spring MVC + Tomcat：和 WebFlux 冲突，必须排除 -->
                 <exclusion>
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-starter-web</artifactId>
                 </exclusion>
+                <!-- JDBC + 事务管理器：网关不连数据库 -->
                 <exclusion>
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-starter-jdbc</artifactId>
                 </exclusion>
+                <!-- 参数校验：common 里是给 MVC 的 Controller 用的，网关用不到 -->
                 <exclusion>
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-starter-validation</artifactId>
                 </exclusion>
+                <!-- MySQL 驱动：网关不连数据库 -->
                 <exclusion>
                     <groupId>com.mysql</groupId>
                     <artifactId>mysql-connector-j</artifactId>
                 </exclusion>
+                <!-- springdoc 是 MVC 版的 Swagger，网关没有 Controller，也不需要文档 -->
                 <exclusion>
                     <groupId>org.springdoc</groupId>
                     <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
@@ -46,6 +54,7 @@
         </dependency>
 
         <!-- Spring Cloud Gateway（WebFlux 版） -->
+        <!-- （网关核心，提供路由 routes、断言 predicates、过滤器 filters；版本来自根 pom 导入的 spring-cloud-dependencies） -->
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-gateway-server-webflux</artifactId>
@@ -63,6 +72,7 @@
             <artifactId>spring-cloud-starter-loadbalancer</artifactId>
         </dependency>
 
+        <!-- 测试支持（JUnit 5、Spring Test 等），只在 src/test 里可用 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -72,6 +82,7 @@
 
     <build>
         <plugins>
+            <!-- 继承根 pom 的 Spring Boot 打包插件：本模块打成可执行 jar（java -jar 即可启动） -->
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

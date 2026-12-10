@@ -1,83 +1,95 @@
 spring:
   application:
     name: ms-user                       # 服务名：注册到 Nacos 的名字，别的服务按这个名字找到我
+                                        # （order 调它用 @FeignClient("ms-user")，网关转发用 lb://ms-user，改了要一起改）
 
-  autoconfigure:
+  autoconfigure:                       # 控制自动配置：这里是"排除"某个自动配置类
     # 排除 Boot 默认的数据源自动配置。它只认 spring.datasource.*，不认识下面的 mysql.master.*，
     # 但只要 classpath 有 JDBC 驱动就会注册一个叫 dataSource 的空连接池，和 common 里自定义的 dataSource 重名冲突。
     exclude:
       - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
 
-  cloud:
+  cloud:                               # Spring Cloud 相关配置
     nacos:
-      discovery:
+      discovery:                       # 服务【注册与发现】：把本服务地址登记到 Nacos，并能查到别的服务
         server-addr: ${NACOS_ADDR:10.244.0.1:8848}   # Nacos 注册中心地址（环境变量 NACOS_ADDR 可覆盖）
         namespace: ${NACOS_NAMESPACE:dev}            # 命名空间：dev / prod 隔离，不同环境的服务互相看不见
-        username: ${NACOS_USERNAME:nacos}
-        password: ${NACOS_PASSWORD:biaoge666}
+        username: ${NACOS_USERNAME:nacos}            # Nacos 登录用户名（Nacos 开了鉴权，不配会注册失败）
+        password: ${NACOS_PASSWORD:biaoge666}        # Nacos 登录密码
 
   datasource:
     # 读取自定义 mysql.master.* 配置，由 common 的 DataSourceConfig 组装成 HikariCP 数据源
     # （spring.datasource.* 不直接写，方便以后加从库/多数据源）
+    # 注意：这个节点下面【没有任何配置】。Boot 默认的数据源只认 spring.datasource.*，
+    # 而本项目连库配置写的是下面的 mysql.master.*（想看默认写法可参考 Boot 文档的 spring.datasource.*）
 
-server:
-  port: 8081
+server:                                # 内嵌 Web 服务器（Tomcat）配置
+  port: 8081                           # 本服务监听端口。网关是 8080，order 是 8082，三个不能重复
 
-# 数据库配置
+# 数据库配置（自定义节点，不是 Spring Boot 官方配置：由 common 的 MysqlProperties 读取）
 mysql:
-  master:
+  master:                              # 主库。名字随项目定，叫 slave 就能再加一个从库
     address: ${MYSQL_ADDR:10.244.0.1}       # 数据库服务器地址
     port: 3306                              # 数据库端口号
     username: ${MYSQL_USER:root}            # 连接用户名
     password: ${MYSQL_PASSWORD:biaoge666}   # 连接密码
     database: ${MYSQL_DATABASE:test}         # 学习专用表建在 test 库，不碰 ledger 等业务库
 
+    # 下面三个是超时（都带单位，s = 秒，m = 分钟，h = 小时），由 DataSourceConfig 转成毫秒使用：
+    #   timeout     建立数据库连接的超时，同时也是"从连接池借一个连接"的等待上限
+    #   readTimeout 连上后等数据库返回数据（socket 读）的超时；写操作超时并没有单独配，共用这个值
+    #   writeTimeout 预留给写操作超时；目前代码没有读取它，写了也不生效
     timeout: 5s                    # 连接超时时间（MySQL 驱动支持）
     readTimeout: 5s                # 读操作超时时间（MySQL 驱动支持）
     writeTimeout: 5s               # 写操作超时时间（MySQL 驱动支持）
 
+    # 下面四个是连接池（HikariCP）参数：池子里的连接是复用的，用完归还，不用每次新建
+    # 对照 DataSourceConfig 里的赋值：maxIdleConns -> minimumIdle（最少保留的空闲连接数），
+    # maxOpenConns -> maximumPoolSize（连接池上限，满了就得排队等），
+    # connMaxLifetime -> maxLifetime（连接最多存活多久，到点后归还时被关闭，下次再新建替换），
+    # connMaxIdleTime -> idleTimeout（连接闲置多久后被回收，直到只剩 maxIdleConns 个）
     maxIdleConns: 10               # 连接池中最大空闲连接数
     maxOpenConns: 100              # 连接池中最大打开连接数
     connMaxLifetime: 1h            # 连接最大生命周期，超过该时间连接会被关闭重建
     connMaxIdleTime: 10m           # 连接最大空闲时间，超过该时间连接会被关闭重建
 
-# MyBatis-Plus
+# MyBatis-Plus：操作数据库的 ORM 框架（MyBatis 的增强版，单表增删改查不用写 SQL）
 mybatis-plus:
-  configuration:
+  configuration:                      # MyBatis 本身的运行行为
     map-underscore-to-camel-case: true     # 数据库下划线列名 user_name 自动映射到 Java 驼峰属性 userName
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 控制台打印执行的 SQL（学习用，生产去掉）
-  global-config:
+  global-config:                      # MyBatis-Plus 的全局配置（开头没有 mybatis-plus.，别和 configuration 搞混）
     db-config:
-      logic-delete-field: deleted          # 逻辑删除字段名
-      logic-delete-value: 1
-      logic-not-delete-value: 0
+      logic-delete-field: deleted          # 逻辑删除字段名。标了它之后：调用删除方法只把 deleted 改成 1，查询自动加上 deleted = 0
+      logic-delete-value: 1                 # "已删除"用哪个值表示
+      logic-not-delete-value: 0             # "未删除"用哪个值表示
 
 # JWT（登录成功后签发 token；网关用同一个密钥校验）
 jwt:
-  secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}   # 至少 32 字节（HS256 要求）
-  expire-minutes: 120                     # token 有效期（分钟）
+  secret: ${JWT_SECRET:my-study-jwt-secret-key-must-be-at-least-32-bytes-long}   # 至少 32 字节（HS256 要求）；这是签名密钥，网关用同一个密钥校验
+  expire-minutes: 120                     # token 有效期（分钟），120 = 2 小时
 
 # 自定义配置。演示三种读取方式（@Value / @ConfigurationProperties / Environment），见 config/AppProperties
-app:
-  name: ms-user-demo
-  page-size: 20
+app:                                      # 整个节点是自定义的，Spring 不认识它，靠代码主动来读
+  name: ms-user-demo                      # 字符串值
+  page-size: 20                           # 数字值（中划线写法，绑定时自动对应驼峰属性 pageSize）
   features:                               # 列表写法：- 开头的每一项是一个元素
     - register
     - login
   security:                               # 嵌套对象
-    login-max-retry: 5
+    login-max-retry: 5                    # 最大登录重试次数（演示用，代码里没有真正限制）
 
-# Swagger / OpenAPI 文档
+# Swagger / OpenAPI 文档（springdoc：扫描 Controller 自动生成接口文档 + 提供调试页面）
 springdoc:
   api-docs:
-    path: /v3/api-docs
+    path: /v3/api-docs                    # 接口描述数据（JSON）的访问地址
   swagger-ui:
-    path: /swagger-ui.html
+    path: /swagger-ui.html                # 调试页面的入口地址，访问后会跳到 /swagger-ui/index.html
     operations-sorter: method     # 接口按请求方式分组排序
     tags-sorter: alpha            # 标签按字母排序
 
 logging:
-  level:
+  level:                       # 按包名设置日志级别：debug 信息最详细，一般开发时用
     com.ledger.mystudy: debug     # 打印自己代码的 debug 日志，方便学习时看调用过程
     # 想看 Spring MVC 自己怎么处理一个请求（遍历 HandlerMapping 找接口、执行拦截器链），打开下面这行：
     # org.springframework.web.servlet: trace

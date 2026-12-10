@@ -32,4 +32,6 @@ public record OrderQuery(
         /** 下单时间上限（不含） */
         LocalDateTime endTime
 ) {
+        // record 不用写构造器：上面的 () 里列的就是构造参数，new OrderQuery(...) 时按这个顺序传
+        // 也不用写 getter：取值写成 query.status()，带括号，和普通类的 getStatus() 不一样
 }

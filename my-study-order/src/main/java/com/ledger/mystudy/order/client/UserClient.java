@@ -24,10 +24,13 @@ import java.util.List;
  * url 属性：默认空字符串 = 走 Nacos 服务发现（正常模式）。
  * 本地调试不想依赖 Nacos 时，可以传 --user-service.url=http://127.0.0.1:8081 直连某个 user 实例。
  */
+// 这是一个纯接口，没有任何实现类。启动时 Feign 用"动态代理"生成实现并注册成 Bean，注入 UserClient 就能用
 @FeignClient(name = "ms-user", path = "/user", url = "${user-service.url:}")
 public interface UserClient {
 
     /** 看起来像调本地方法，实际是 HTTP 调用 ms-user 服务的 GET /user/{id} */
+    // @GetMapping("/{id}")：方法上的路径要拼上 @FeignClient 的 path，最终请求 GET /user/{id}
+    // @PathVariable("id")：把参数 id 填进路径的 {id} 占位符。这里的属性名不能省，接口参数名编译后可能拿不到
     @GetMapping("/{id}")
     Result<UserVO> getUserById(@PathVariable("id") Long id);
 
@@ -36,6 +39,7 @@ public interface UserClient {
      * Spring MVC 会把同名多个参数收成一个 List，所以服务端用的是 @RequestParam List<Long> ids。
      * 一批订单要显示用户名时调这个，不要循环调上面的单查（那是 N+1 问题）。
      */
+    // @RequestParam("ids")：这个参数放在 URL 问号后面。List 展开后是 ids=1&ids=2&ids=3（同名出现多次）
     @GetMapping("/batch")
     Result<List<UserVO>> listByIds(@RequestParam("ids") List<Long> ids);
 }

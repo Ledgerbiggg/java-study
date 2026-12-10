@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
  * 映射出来先保持 null，Service 再填真实值。
  */
 public record UserOrderStat(
+        /** 被统计的用户 id */
         Long userId,
         /** 订单总数（含已取消） */
         Long totalCount,

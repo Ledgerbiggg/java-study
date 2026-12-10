@@ -17,11 +17,14 @@ import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
  * @ConfigurationPropertiesScan：把带 @ConfigurationProperties 的类（WhitelistProperties）注册成 Bean
  */
 @SpringBootApplication
+// 注册到 Nacos。网关注册后，主要是让别的服务能"看见"它；真正对外的是网关自己的端口
 @EnableDiscoveryClient
+// 扫描并注册带 @ConfigurationProperties 的类（本项目的 WhitelistProperties），并把 yml 里对应的配置绑上去
 @ConfigurationPropertiesScan
 public class GatewayApplication {
 
     public static void main(String[] args) {
+        // 启动网关：创建容器、加载 yml 里的路由规则、启动 Netty 监听 8080
         SpringApplication.run(GatewayApplication.class, args);
     }
 
