@@ -80,22 +80,22 @@ public class BeanLifecycleConfig {
         // 看启动日志的顺序：@PostConstruct 在前，init-method 在后；销毁时反过来 @PreDestroy 在前
         @PostConstruct
         public void onCreated() {
-            log.info("[Bean] DemoLifecycleBean 初始化完成（@PostConstruct）");
+            log.info("[Bean----------------------] DemoLifecycleBean 初始化完成（@PostConstruct）");
         }
 
         // 由上面 @Bean(initMethod = "start") 指定，容器按方法名字符串找到它来调
         public void start() {
-            log.info("[Bean] DemoLifecycleBean start()（init-method）");
+            log.info("[Bean----------------------] DemoLifecycleBean start()（init-method）");
         }
 
         @PreDestroy
         public void onClosing() {
-            log.info("[Bean] DemoLifecycleBean 即将销毁（@PreDestroy）");
+            log.info("[Bean----------------------] DemoLifecycleBean 即将销毁（@PreDestroy）");
         }
 
         // 由 @Bean(destroyMethod = "stop") 指定，应用正常关闭时调
         public void stop() {
-            log.info("[Bean] DemoLifecycleBean stop()（destroy-method）");
+            log.info("[Bean----------------------] DemoLifecycleBean stop()（destroy-method）");
         }
     }
 
